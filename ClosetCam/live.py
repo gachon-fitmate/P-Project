@@ -126,6 +126,12 @@ def garments(cid=None):
     return g
 
 
+def inside(cid=None):
+    """{key: in the closet} where the team DB's garments start (its is_available); the others start in the closet"""
+    g, i = garments(cid), db.ids()
+    return {k: v for k, v in db.inside().items() if g.get(k) == db.CACHE / i[k]}  # not a local garment of the same name
+
+
 REG_BG = {"rembg": ("emb", "cut_out"), "seg": ("emb_seg", "seg_out")}  # how the registration photos lose their background
 
 
@@ -306,7 +312,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
         except Exception as x:  # no network: the last pull is used
             print("DB 연결 실패, 마지막으로 받은 목록을 씀:", type(x).__name__, x, flush=True)
     mine = registered(cid, reg_bg) if closet is None else closet
-    t = Track(mine, out, match.decide, vl.MARGIN if vl.on() else match.MARGIN, match.twins(mine))
+    t = Track(mine, out, match.decide, vl.MARGIN if vl.on() else match.MARGIN, match.twins(mine), inside(cid) if closet is None else None)
     folders = garments(cid) if closet is None else {}  # registration photos, for the VL
     print(f"등록된 옷 {len(t.registered)}벌. 시작합니다.", flush=True)
     ev, todo, lines = Events(side), queue.Queue(), [f"등록 {len(t.registered)}벌 · 옷장은 {'오른쪽' if side == 'right' else '왼쪽'} · q: 종료"]
@@ -409,7 +415,7 @@ def main():
     if a.add:
         return add(a.add[0], a.add[1:])
     if a.state or a.resolve:
-        t = Track({k: None for k in garments(a.closet)}, OUT, None, 0)
+        t = Track({k: None for k in garments(a.closet)}, OUT, None, 0, inside=inside(a.closet))
         if a.resolve:
             try:
                 t.resolve(*a.resolve)

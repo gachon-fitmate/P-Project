@@ -16,3 +16,4 @@ fitmate_local.tar
 *.MOV
 *.mp4
 events.jsonl
+.env

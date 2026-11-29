@@ -52,8 +52,10 @@ def test_db():
         (g["셔츠"] / "back.jpg").write_bytes(b"by hand")
         db.pull()  # photos unchanged: not fetched again; the hand-added photo stays
         assert len(seen) == n and (g["셔츠"] / "back.jpg").exists()
+        assert db.inside() == {"셔츠": False, "셔츠·2222": False}  # is_available false: they start outside the closet
         e = {"item": "셔츠·2222", "action": "in", "start": 1e9, "end": 1e9 + 2, "p": .9, "crop": "track/a.jpg"}
         assert db.push(e) == ["is_available", "location_verified_at"]
+        assert db.inside() == {"셔츠": False, "셔츠·2222": True}  # the cache follows the push (no pull needed after a restart)
         _, i, body = seen[-1]
         assert i == ["eq.22222222-bbbb"] and body["is_available"] is True and body["location_verified_at"].startswith("2001-09-09T")
         local = json.loads(db.LOCAL.read_text(encoding="utf-8"))
