@@ -172,6 +172,7 @@ JavaScript(Node 18+): `NODE_TLS_REJECT_UNAUTHORIZED=0`으로 실행하고 `const
 환경변수 3개(`SUPABASE_URL`, `SUPABASE_KEY` 서버용 키, `FITMATE_USER_ID`)를 넣고 실행하면 켜집니다. 키는 파일에 적지 않습니다. 하나라도 없으면 지금처럼 이 PC 안에서만 동작합니다.
 - 시작할 때: 사용자의 `clothes` 줄과 사진을 `db_cache/`로 받아 등록된 옷으로 씀. 연결이 안 되면 마지막에 받은 목록을 씀
 - 입출고 때: DB에 있는 옷이면 `is_available`(참 = 등록된 옷이 실제로 옷장 안에 있음, 팀 확인), `location_verified_at`을 고침
+- 시작할 때 DB 옷의 안/밖은 `is_available` 그대로(기본 false = 밖). 그래서 처음 넣는 옷은 그 옷으로 입고 판정되고 true가 됨. 이 PC에서 `--add`로 등록한 옷은 전처럼 옷장 안에서 시작
 - 표에 칸이 없는 것(방향, 시작 시각, 판정 확률, 조각 사진)은 `db_local.jsonl`에 남음. 같은 이름의 칸이 생기면 그때부터 DB로 감
 - DB는 옷 하나에 사진 1장(앞)이라 뒤·옆 사진은 `db_cache/<id>/back.jpg`, `side.jpg`로 이 PC에 둠
 - 미등록·확인필요 옷은 DB에 줄이 없어 `track.jsonl`에만 남음(U번호별 입고·출고·안/밖·시각). DB에 "사용 가능"으로 넣지 않음: 등록 사진·분석이 없어 추천에 쓸 수 없음. `storage_location`(옷장 안 위치)은 건드리지 않음

@@ -4,6 +4,7 @@ Unset -> off: everything stays on this PC exactly as before.
   pull(): the user's clothes rows + their photo -> db_cache/<id>/front.<ext>, used as registered garments (live.garments).
           The DB keeps one photo per garment: back.* / side.* put in the same folder by hand stay local and are used too.
   push(e): after a move of a DB garment, the columns the table has get it; what it has no column for -> db_local.jsonl.
+  inside(): is_available as pulled: a DB garment starts in or out of the closet as the DB says (track.Track inside=).
 Unregistered / unsure garments have no row: they stay in the local log (track.jsonl) only."""
 import json, os, shutil
 from datetime import datetime
@@ -42,6 +43,15 @@ def ids():
 def columns():
     f = CACHE / "columns.json"
     return set(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else set()
+
+
+def inside():
+    """{garment key: in the closet} as the DB's is_available said at the last pull (or last push): where Track starts"""
+    out = {}
+    for k, i in ids().items():
+        if (f := CACHE / i / "row.json").exists() and "is_available" in (r := json.loads(f.read_text(encoding="utf-8"))):
+            out[k] = r["is_available"] == IN_CLOSET
+    return out
 
 
 def garments(taken=()):
@@ -89,6 +99,8 @@ def push(e):
     rest = {k: v for k, v in want.items() if k not in cols}
     if db:
         _get(f"/rest/v1/{TABLE}", method="PATCH", params={"id": f"eq.{i}"}, json=db, headers={"Prefer": "return=minimal"})
+        if (f := CACHE / i / "row.json").exists():  # so the next start (no network: no pull) begins where this left it
+            f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), **db}, ensure_ascii=False, indent=1), encoding="utf-8")
     if rest:
         with LOCAL.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"id": i, "item": e["item"], **rest}, ensure_ascii=False) + "\n")

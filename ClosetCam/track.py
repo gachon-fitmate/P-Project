@@ -14,11 +14,11 @@ DOOR = "@문"  # key + DOOR: how a registered garment looked at the door the las
 
 
 class Track:
-    def __init__(self, registered, out, decide, margin, same=None):
+    def __init__(self, registered, out, decide, margin, same=None, inside=None):
         """registered: {garment key: embeddings [(views, dim) per model]}; decide(query, closet, same) -> (key or None, p, look-alikes);
-        same: {key: the keys that look the same}"""
+        same: {key: the keys that look the same}; inside: {key: in the closet at the start} (the team DB's is_available), else in"""
         self.out, self.file, self.registered = Path(out), Path(out) / "track.jsonl", registered
-        self.decide, self.margin, self.same0 = decide, margin, same or {}
+        self.decide, self.margin, self.same0, self.inside0 = decide, margin, same or {}, inside or {}
         self.log = [json.loads(l) for l in self.file.read_text(encoding="utf-8").splitlines() if l.strip()] if self.file.exists() else []
 
     def _add(self, e):
@@ -43,7 +43,7 @@ class Track:
 
     def items(self):
         """id -> kind, inside?, since when, and the unsure items that may be this garment"""
-        s = {k: dict(kind=REGISTERED, inside=True, since=None, maybe=[]) for k in self.registered}  # registered = hanging in the closet until seen leaving
+        s = {k: dict(kind=REGISTERED, inside=self.inside0.get(k, True), since=None, maybe=[]) for k in self.registered}  # as the DB says, else in the closet
         for e in self.moves():
             if e["item"] not in s or s[e["item"]]["kind"] != REGISTERED:
                 s.setdefault(e["item"], dict(maybe=[]))["kind"] = e["kind"]
@@ -166,4 +166,8 @@ if __name__ == "__main__":
         e = t.move("in", [(.3 * shirt + .954 * base[6])[None]], 10, 11)  # ...but near how it looked at the door
         assert (e["item"], e["kind"]) == ("shirt", REGISTERED) and t.items()["shirt"]["inside"], e
         assert new({"shirt": [shirt[None]]}, Path(d) / "door2").move("in", [(.3 * shirt + .954 * base[6])[None]], 1, 2)["kind"] != REGISTERED
+        t = Track({"shirt": [shirt[None]], "coat": [coat[None]]}, Path(d) / "db", decide, .1, inside={"shirt": False})  # DB: shirt is out
+        assert not t.items()["shirt"]["inside"] and t.items()["coat"]["inside"]
+        e = t.move("in", like(shirt, .95), 1, 2)                   # put in: the shirt itself, not a second one
+        assert (e["item"], e["kind"], e["twin"]) == ("shirt", REGISTERED, None) and t.items()["shirt"]["inside"], e
     print("ok")
