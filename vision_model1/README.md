@@ -14,6 +14,7 @@
 | 방향 확인 | 안내한 방향과 다른 면을 보여준 경우를 걸러냄 | ResNet18 (직접 학습) |
 | 종류 분류 | 상의 / 하의 / 외투 | ResNet18 (직접 학습) |
 | 속성 추출 | 색, 무늬, 소재 등 | OpenAI API |
+| DB 등록 | 앞면 크롭 이미지와 종류를 팀 DB에 저장 | Supabase |
 
 ## 폴더 구조
 
@@ -29,7 +30,8 @@ vision_model1/
 │   ├── deepfashion2.py DeepFashion2에서 학습용 이미지 만들기
 │   ├── pipeline.py     사진 단위 처리
 │   ├── session.py      등록 진행 (방향별 촬영 순서 관리)
-│   └── llm.py          LLM 속성 추출
+│   ├── llm.py          LLM 속성 추출
+│   └── db.py           팀 DB 등록
 ├── weights/            학습한 분류 모델
 ├── demo_webcam.py      웹캠으로 등록 흐름 실행
 ├── train_colab.ipynb   Colab 학습 노트북
@@ -59,6 +61,8 @@ python demo_webcam.py
 | `--source 1` | 다른 카메라 번호, 또는 영상 파일 경로 |
 | `--save-raw data/raw/01_top` | 저장된 원본을 `<폴더>/<방향>/` 에 남김 (학습 데이터 수집용) |
 | `--save-crop out/` | 크롭된 이미지를 남김 |
+| `--llm` | 촬영이 끝나면 LLM으로 속성을 추출해 출력 (`OPENAI_API_KEY` 필요) |
+| `--db` | 촬영이 끝나면 팀 DB에 등록 (아래 [DB 등록](#db-등록) 참고) |
 
 `q` 종료, `r` 처음부터 다시. 분류 가중치가 없으면 방향 확인과 종류 분류는 건너뛴다.
 
@@ -144,6 +148,32 @@ attrs = extract_attributes(session.results)   # OPENAI_API_KEY 필요
 | `done` | 두 장 모두 저장됨 |
 
 LLM 모델과 추출 항목은 `vision/config.py` 의 `LLM_MODEL`, `ATTRIBUTES` 에서 바꾼다.
+
+## DB 등록
+
+`--db` 를 주면 촬영이 끝난 옷을 팀 DB(Supabase)의 `clothes` 표에 한 줄로 추가하고, 앞면 크롭 이미지를 `clothes-images` 저장소에 올린다.
+접속 값은 `vision_model1/.env` 에 적는다. 이 파일은 저장소에 올리지 않는다.
+
+```
+SUPABASE_URL=https://<프로젝트>.supabase.co
+SUPABASE_KEY=<서버용 키>
+IMPORT_USER_ID=<옷 주인으로 기록할 사용자 UUID>
+```
+
+```bash
+python demo_webcam.py --db
+```
+
+여기서 채우는 값은 이름, 종류, 이미지 정보까지다. 색과 무늬 같은 속성은 추천 파트의 분석 스크립트가 저장된 이미지를 읽어 채운다.
+DB에는 옷 한 벌당 사진이 한 장만 들어가므로 앞면을 올린다. 종류는 앞·뒤 두 장의 분류 결과를 합쳐 정한 값이다.
+
+코드에서 직접 부를 때는 다음과 같이 쓴다.
+
+```python
+from vision.db import connect, register_garment
+
+row = register_garment(session.results, client=connect())   # row["id"] 가 clothes.id
+```
 
 ## 단계별 비교
 
