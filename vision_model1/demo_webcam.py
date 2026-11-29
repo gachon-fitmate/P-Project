@@ -3,12 +3,16 @@
     python demo_webcam.py                              # 기본 카메라
     python demo_webcam.py --source 1                   # 다른 카메라
     python demo_webcam.py --save-raw data/raw/01_top   # 저장된 원본을 학습 데이터 폴더에 모으기
+    python demo_webcam.py --llm                        # 촬영이 끝나면 LLM으로 속성 추출
+    python demo_webcam.py --db                         # 촬영이 끝나면 팀 DB에 등록
 
 분류 가중치(weights/view.pt, weights/category.pt)가 없으면 해당 단계는 건너뛴다.
+--llm 을 쓰려면 OPENAI_API_KEY 환경변수가, --db 를 쓰려면 .env 에 Supabase 접속 값이 있어야 한다.
 키: q 종료, r 처음부터 다시
 """
 
 import argparse
+import dataclasses
 import time
 from pathlib import Path
 
@@ -73,8 +77,27 @@ def draw_overlay(frame_bgr, state, font, small_font, category=None):
     return cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2BGR)
 
 
-def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None):
+def print_attributes(attrs):
+    """LLM이 돌려준 속성을 터미널에 한 줄씩 출력한다."""
+    width = max(len(k) for k in attrs)
+    for key, value in attrs.items():
+        if key == "category" and value:
+            value = config.KOREAN.get(value, value)
+        print(f"  {key:<{width}}  {value}")
+
+
+def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, use_llm=False,
+        use_db=False):
     """등록을 한 번 이상 진행하고, 마지막 세션을 돌려준다."""
+    db_client = None
+    if use_db:
+        # 접속 값이 빠졌으면 촬영을 다 마친 뒤가 아니라 시작할 때 알 수 있게 먼저 연결한다
+        from vision import db
+        try:
+            db_client = db.connect()
+        except Exception as e:
+            raise SystemExit(f"DB에 연결할 수 없습니다: {e}")
+
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
         raise SystemExit(f"카메라(또는 영상)를 열 수 없습니다: {source}")
@@ -115,6 +138,28 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None):
                 summary += f" / 종류: {config.KOREAN[session.category]}"
             print(summary)
 
+            def show_waiting(message):
+                # 응답을 기다리는 몇 초 동안 화면이 멈추므로, 멈춘 이유를 먼저 띄워 둔다
+                waiting = dataclasses.replace(state, message=message)
+                cv2.imshow(WINDOW, draw_overlay(frame, waiting, font, small_font, session.category))
+                cv2.waitKey(1)
+
+            if use_llm:
+                show_waiting("속성을 추출하는 중입니다")
+                from vision.llm import extract_attributes
+                try:
+                    print_attributes(extract_attributes(session.results))
+                except Exception as e:
+                    print(f"[llm] 속성 추출 실패: {e}")
+
+            if use_db:
+                show_waiting("DB에 등록하는 중입니다")
+                try:
+                    row = db.register_garment(session.results, client=db_client)
+                    print(f"[db] 등록 완료: {row['name']} (id {row['id']})")
+                except Exception as e:
+                    print(f"[db] 등록 실패: {e}")
+
         cv2.imshow(WINDOW, draw_overlay(frame, state, font, small_font, session.category))
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
@@ -134,10 +179,12 @@ def main():
     p.add_argument("--save-raw", default=None,
                    help="저장된 원본 프레임을 <폴더>/<방향>/ 아래에 남긴다. 예) data/raw/01_top")
     p.add_argument("--save-crop", default=None, help="크롭된 이미지를 남길 폴더")
+    p.add_argument("--llm", action="store_true", help="촬영이 끝나면 LLM으로 속성을 추출한다")
+    p.add_argument("--db", action="store_true", help="촬영이 끝나면 팀 DB에 등록한다")
     args = p.parse_args()
 
     source = int(args.source) if args.source.isdigit() else args.source
-    run(source, args.weights, args.save_raw, args.save_crop)
+    run(source, args.weights, args.save_raw, args.save_crop, args.llm, args.db)
 
 
 if __name__ == "__main__":
