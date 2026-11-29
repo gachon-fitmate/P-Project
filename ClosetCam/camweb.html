@@ -176,7 +176,7 @@ if (matchMedia("(max-width: 860px)").matches) $("setBox").open = false;  // phon
 const key = new URLSearchParams(location.search).get("key") || "";
 const COLOR = () => { const s = getComputedStyle(document.documentElement); return ["--held", "--arm", "--hanger"].map(v => s.getPropertyValue(v).trim()); };
 const NAME = ["옷", "팔", "옷걸이"];
-let stream = null, sock = null, running = false, conf = .35, models = [], times = [];
+let stream = null, sock = null, running = false, conf = .35, models = [], times = [], seq = 0;  // seq: frames sent this session
 const cap = document.createElement("canvas");
 
 function say(id, text, bad) { $(id).textContent = text; $(id).classList.toggle("err", !!bad); }
@@ -226,7 +226,7 @@ async function start() {
   shape(); v.onresize = shape;  // the phone turned: the frames turn with it
   raw = null; if ($("rec").checked) startRaw();
   const r = raw;  // this session's camera video
-  $("idle").hidden = true; running = true; times = []; lock(true);
+  $("idle").hidden = true; running = true; times = []; seq = 0; lock(true);
   say("status", "모델 여는 중... (처음엔 수십 초)");
   const q = new URLSearchParams({ key, model: models[$("model").value].name, side: $("side").value, size: $("size").value, keep: $("keep").checked ? 1 : 0, rec: $("rec").checked ? 1 : 0, cut: $("cut").checked ? 1 : 0, regbg: $("regbg").value });
   sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${q}`);
@@ -246,7 +246,9 @@ function send() {
   if (!running || sock.readyState !== 1 || !v.videoWidth) { if (running) setTimeout(send, 100); return; }
   cap.width = 960; cap.height = Math.round(960 * v.videoHeight / v.videoWidth);
   cap.getContext("2d").drawImage(v, 0, 0, cap.width, cap.height);
-  cap.toBlob(b => b && running && sock.readyState === 1 && sock.send(b), "image/jpeg", .85);
+  const head = new DataView(new ArrayBuffer(16));  // "SEQ1", frame number, when it was taken (ms): the same header the Pi will send
+  [83, 69, 81, 49].forEach((c, i) => head.setUint8(i, c)); head.setUint32(4, ++seq, true); head.setFloat64(8, Date.now(), true);
+  cap.toBlob(b => b && running && sock.readyState === 1 && sock.send(new Blob([head.buffer, b])), "image/jpeg", .85);
 }
 
 function show(m) {

@@ -193,7 +193,7 @@ async def ws(sock: WebSocket, key: str = "", model: str = "", side: str = "right
         await sock.close(1008)
         return
     await sock.accept()
-    frames, answers, moves = queue.Queue(), queue.Queue(), queue.Queue()
+    frames, answers, moves, clock = queue.Queue(), queue.Queue(), queue.Queue(), live.Clock()
     ses = collect.Session(model) if keep else None
     out = OUT / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     rec_dir, n_rec = out / "rec", 0
@@ -216,15 +216,16 @@ async def ws(sock: WebSocket, key: str = "", model: str = "", side: str = "right
     threading.Thread(target=watch, daemon=True).start()
     try:
         while True:
-            b = await sock.receive_bytes()
+            got = time.time()
+            n, sent, b = live.unpack(await sock.receive_bytes())  # frame number and when the page took it (live.HEAD)
             bgr = cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR)
             if bgr is None:
                 continue
-            t = time.time()
+            t = clock(sent, got)
             if rec:
-                (rec_dir / f"{t:.3f}.jpg").write_bytes(b)
+                (rec_dir / f"{t:.3f}.jpg").write_bytes(b)  # more_data.py reads the time from the name; dets.jsonl has its seq
                 n_rec += 1
-            frames.put((t, bgr))
+            frames.put((t, bgr, n))
             try:
                 a = await asyncio.to_thread(answers.get, True, 120)  # the first frame waits for the models to open
             except queue.Empty:
@@ -233,7 +234,7 @@ async def ws(sock: WebSocket, key: str = "", model: str = "", side: str = "right
                 a["kept"] = ses.n
             if rec:
                 a["rec"] = n_rec
-            await sock.send_text(json.dumps({**a, "ms": round((time.time() - t) * 1000)}, ensure_ascii=False))
+            await sock.send_text(json.dumps({**a, "ms": round((time.time() - got) * 1000), "seq": n}, ensure_ascii=False))
             if "error" in a:
                 break
             if ses:  # after the answer: the page is busy with the next frame meanwhile
