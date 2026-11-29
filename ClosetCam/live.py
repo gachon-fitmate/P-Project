@@ -126,15 +126,18 @@ def garments(cid=None):
     return g
 
 
-def registered(cid=None):
-    """{key: embeddings of its photos}; kept in doorcam/emb until a photo changes"""
-    out = {}
+REG_BG = {"rembg": ("emb", "cut_out"), "seg": ("emb_seg", "seg_out")}  # how the registration photos lose their background
+
+
+def registered(cid=None, bg="rembg"):
+    """{key: embeddings of its photos}; kept in doorcam/emb (emb_seg for bg="seg") until a photo changes"""
+    out, (folder, cut) = {}, REG_BG[bg]
     for key, d in garments(cid).items():
-        ps, f = photos(d), OUT / "emb" / (key.replace("/", "__") + ".npz")
+        ps, f = photos(d), OUT / folder / (key.replace("/", "__") + ".npz")
         if not f.exists() or f.stat().st_mtime < max(p.stat().st_mtime for p in ps):
             print(f"등록 사진 읽는 중: {key} ({len(ps)}장)", flush=True)
             f.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(f, *match.embed([match.cut_out(imread(p)) for p in ps]))
+            np.savez(f, *match.embed([getattr(match, cut)(imread(p)) for p in ps]))
         with np.load(f) as z:
             out[key] = [z[k] for k in z.files]
     return out
@@ -283,10 +286,11 @@ def line(e):
     return s + (f" · [Qwen 없이: 확인필요 {e['without']} | Qwen: {e['vl']}]" if "vl" in e else "")
 
 
-def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, closet=None, held=None, on_frame=None, on_move=None, cut=False):
+def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, closet=None, held=None, on_frame=None, on_move=None, cut=False, reg_bg="rembg"):
     """frames: (unix time, bgr). wait: finish each comparison before the next frame (recorded files).
     cut: take the background off the crops too (rembg), as off the registration photos. Off by default: on the door test it
     called more unregistered garments registered (8 -> 20 of 320; README: 조각 전처리와 비교).
+    reg_bg: how the registration photos lose their background, "rembg" or "seg" (YOLOE mask, as the team's registration step)
     held: which 26. on_frame(dets, lines, judging): after every frame; on_move(action, start, end): when a move is found (camweb.py)"""
     held = Path(held or HELD)  # read HELD now, not at import: tests swap live.HELD
     for f in (held, POSE, *(match.W / f"match_{m}.pt" for m in match.MODELS), match.W / "decider.npz"):
@@ -301,7 +305,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
             print(f"DB에서 옷 {db.pull([d.name for d in MINE.glob('*')])}벌 받음", flush=True)
         except Exception as x:  # no network: the last pull is used
             print("DB 연결 실패, 마지막으로 받은 목록을 씀:", type(x).__name__, x, flush=True)
-    mine = registered(cid) if closet is None else closet
+    mine = registered(cid, reg_bg) if closet is None else closet
     t = Track(mine, out, match.decide, vl.MARGIN if vl.on() else match.MARGIN, match.twins(mine))
     folders = garments(cid) if closet is None else {}  # registration photos, for the VL
     print(f"등록된 옷 {len(t.registered)}벌. 시작합니다.", flush=True)
@@ -320,7 +324,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                 ok = match.is_garment(frames) >= .5
                 if ok.mean() < .5:
                     print(f"옷이 아니어서 버림: {name} ({ok.sum()}/{len(ok)}장)", flush=True)
-                    event(out, held, action, start, end, name, garment_frames=f"{ok.sum()}/{len(ok)}", cut=cut)
+                    event(out, held, action, start, end, name, garment_frames=f"{ok.sum()}/{len(ok)}", cut=cut, reg_bg=reg_bg)
                     continue
                 e = t.move(action, [x[ok] for x in frames], start, end, crop=name)
                 if e is None:  # the same garment going the same way again: still that move
@@ -343,7 +347,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                         e = {**e, "item": e["item"] if ans == NEW else ans, "kind": NEW if ans == NEW else REGISTERED, "candidates": []}
                     e = {**e, "vl": said, "without": without}
                 print(line(e), flush=True)
-                event(out, held, action, start, end, name, e, cut=cut)
+                event(out, held, action, start, end, name, e, cut=cut, reg_bg=reg_bg)
                 if db.on():
                     try:
                         db.push(e)

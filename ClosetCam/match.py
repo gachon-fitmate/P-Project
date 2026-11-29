@@ -135,3 +135,25 @@ def cut_out(bgr):
         return bgr
     ys, xs = np.where(k)
     return np.where(k[..., None], bgr, 255).astype(np.uint8)[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+def seg_out(bgr):
+    """registration photo -> the garment on white, the way the team's registration step (hj_vision_model1) cuts it: YOLOE-11s-seg
+    told the garment kinds by text (embeddings kept in match/yoloe_text_pe.pt, so no text model is needed), the biggest garment
+    found, its mask; as is if none. Door test: registration photos cut this way, crops as they are -> sure mistakes 10 -> 3 of 560"""
+    if not hasattr(seg_out, "m"):
+        import torch
+        from ultralytics import YOLOE
+        t = torch.load(W / "yoloe_text_pe.pt")
+        seg_out.m = YOLOE(str(W / "yoloe-11s-seg.pt"))
+        seg_out.m.set_classes(t["names"], t["pe"])
+    r = seg_out.m.predict(bgr[..., ::-1].copy(), conf=.05, retina_masks=True, agnostic_nms=True, verbose=False)[0]
+    if r.masks is None or not len(r.boxes):
+        return bgr
+    xy = r.boxes.xyxy.cpu().numpy()
+    j = int(np.argmax((xy[:, 2] - xy[:, 0]) * (xy[:, 3] - xy[:, 1])))
+    k = r.masks.data[j].cpu().numpy() > .5
+    if k.mean() < .02:
+        return bgr
+    x0, y0, x1, y1 = xy[j].round().astype(int)
+    return np.where(k[..., None], bgr, 255).astype(np.uint8)[max(0, y0):y1, max(0, x0):x1]
