@@ -4,7 +4,7 @@ Any camera whose picture has the closet on its left or right edge and the user o
   python live.py --side right                      run with the laptop camera; the closet is on the right of the picture (q: quit)
   python live.py --state                           what is in the closet, what is out, and since when
   python live.py --resolve U2 이름|미등록            settle an unsure garment"""
-import argparse, json, queue, shutil, sys, threading, time
+import argparse, json, queue, shutil, struct, sys, threading, time
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -83,6 +83,31 @@ class Events:
         if abs(towards) < MOVED:  # held up and put back, or nothing that moved
             return None
         return ("in" if towards > 0 else "out"), k[0][0], k[-1][0], best(k)
+
+
+HEAD = b"SEQ1"  # a frame as the sender (camweb page now, the Pi later) sends it: HEAD, uint32 frame number, float64 ms taken, JPEG
+
+
+def unpack(b):
+    """-> (frame number or None, seconds taken or None, JPEG bytes); a bare JPEG (old page) has neither"""
+    if b[:4] != HEAD or len(b) < 16:
+        return None, None, b
+    n, ms = struct.unpack("<Id", b[4:16])
+    return n, ms / 1000, b[16:]
+
+
+class Clock:
+    """the sender's 'taken' times on this PC's clock: their spacing as taken, shifted by how far apart the clocks were at the
+    first frame (a phone's clock can be seconds off). Never goes back. No sender time: the time it arrived."""
+    def __init__(self):
+        self.shift, self.last = None, 0.
+
+    def __call__(self, sent, got):
+        if sent is not None and self.shift is None:
+            self.shift = got - sent
+        t = got if sent is None else sent + self.shift
+        self.last = t = max(t, self.last + 1e-3)
+        return t
 
 
 def imread(p):  # cv2.imread fails silently on Korean paths
@@ -292,8 +317,9 @@ def line(e):
     return s + (f" · [Qwen 없이: 확인필요 {e['without']} | Qwen: {e['vl']}]" if "vl" in e else "")
 
 
-def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, closet=None, held=None, on_frame=None, on_move=None, cut=False, reg_bg="rembg"):
-    """frames: (unix time, bgr). wait: finish each comparison before the next frame (recorded files).
+def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, closet=None, held=None, on_frame=None, on_move=None, cut=False, reg_bg="rembg",
+        camera="door"):
+    """frames: (unix time, bgr) or (unix time, bgr, frame number from the sender; else counted here). wait: finish each comparison before the next frame (recorded files).
     cut: take the background off the crops too (rembg), as off the registration photos. Off by default: on the door test it
     called more unregistered garments registered (8 -> 20 of 320; README: 조각 전처리와 비교).
     reg_bg: how the registration photos lose their background, "rembg" or "seg" (YOLOE mask, as the team's registration step)
@@ -319,7 +345,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
 
     def judge():
         while (job := todo.get()) is not None:
-            action, start, end, crops = job
+            action, start, end, crops, seqs = job  # seqs: camera, start_seq, end_seq, gap (frames lost within the move)
             try:
                 if cut:
                     crops = [match.cut_out(c) for c in crops]
@@ -330,7 +356,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                 ok = match.is_garment(frames) >= .5
                 if ok.mean() < .5:
                     print(f"옷이 아니어서 버림: {name} ({ok.sum()}/{len(ok)}장)", flush=True)
-                    event(out, held, action, start, end, name, garment_frames=f"{ok.sum()}/{len(ok)}", cut=cut, reg_bg=reg_bg)
+                    event(out, held, action, start, end, name, garment_frames=f"{ok.sum()}/{len(ok)}", cut=cut, reg_bg=reg_bg, **seqs)
                     continue
                 e = t.move(action, [x[ok] for x in frames], start, end, crop=name)
                 if e is None:  # the same garment going the same way again: still that move
@@ -353,7 +379,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                         e = {**e, "item": e["item"] if ans == NEW else ans, "kind": NEW if ans == NEW else REGISTERED, "candidates": []}
                     e = {**e, "vl": said, "without": without}
                 print(line(e), flush=True)
-                event(out, held, action, start, end, name, e, cut=cut, reg_bg=reg_bg)
+                event(out, held, action, start, end, name, e, cut=cut, reg_bg=reg_bg, **seqs)
                 if db.on():
                     try:
                         db.push(e)
@@ -369,13 +395,28 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
     w.start()
     Path(out).mkdir(parents=True, exist_ok=True)
     boxes = (Path(out) / "dets.jsonl").open("a", encoding="utf-8")  # every frame's boxes, for the other parts (camweb /api/detections)
+    seq_at, gaps, last = {}, [], 0  # the frame number at each time looked at; numbers that never came (lost on the way)
+
+    def numbered(m):  # a move with the frame numbers it began and ended on, as the matching server orders them
+        a, z = seq_at.get(m[1]), seq_at.get(m[2])
+        return (*m, {"camera": camera, "start_seq": a, "end_seq": z, "gap": None if a is None or z is None else any(x <= z and y >= a for x, y in gaps)})
+
     try:
-        for now, bgr in frames:
+        for f in frames:
+            now, bgr = f[:2]
+            n = f[2] if len(f) > 2 and f[2] is not None else last + 1
+            lost = n - last - 1 if last else 0
+            if lost > 0:
+                gaps.append((last + 1, n - 1))
+            last, seq_at[now] = n, n
+            if len(seq_at) > 3000:  # a track keeps at most 300 frames (Events): plenty
+                del seq_at[next(iter(seq_at))]
             dets = see(bgr, size, held)
-            boxes.write(json.dumps({"time": stamp(now), "frame": round(now, 3), "boxes": [[NAMES[c], round(q, 3), *(round(x, 4) for x in b)] for c, q, b in dets]}, ensure_ascii=False) + "\n")
+            boxes.write(json.dumps({"seq": n, "camera": camera, "time": stamp(now), "frame": round(now, 3), **({"lost": lost} if lost > 0 else {}),
+                                    "boxes": [[NAMES[c], round(q, 3), *(round(x, 4) for x in b)] for c, q, b in dets]}, ensure_ascii=False) + "\n")
             boxes.flush()
             for m in ev.step(now, [(s, b) for c, s, b in dets if c == 0], bgr):
-                todo.put(m)
+                todo.put(numbered(m))
                 if on_move:
                     on_move(*m[:3])
             if wait:
@@ -392,7 +433,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
         boxes.close()
         frames.close()
         for m in ev.flush():
-            todo.put(m)
+            todo.put(numbered(m))
         todo.put(None)
         w.join()
         if window:
