@@ -1,7 +1,7 @@
 @echo off
-rem Double-click: the camweb page (phone or laptop camera in a browser) + the local Qwen in its own window.
+rem Double-click: the camweb page (phone or laptop camera in a browser).
 rem   run.bat live [left^|right]   the older way: this PC's camera in a window (live.py)
-rem First run installs everything (about 3 GB), qwen.bat about 5.8 GB more; later runs start at once.
+rem First run installs everything (about 3 GB); later runs start at once.
 cd /d "%~dp0"
 set PYTHONUTF8=1
 if not exist .venv\ok (
@@ -26,6 +26,5 @@ if /i "%1"=="live" (
   pause
   exit /b
 )
-if /i not "%FITMATE_VL%"=="0" start "Qwen3-VL" cmd /c qwen.bat
 .venv\Scripts\python camweb.py
 pause

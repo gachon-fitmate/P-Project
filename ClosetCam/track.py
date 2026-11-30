@@ -114,7 +114,7 @@ class Track:
                           "p": round(float(p), 3), "candidates": cands, "odd": odd, "twin": twin, "new": not sure or twin is not None, "frames": name, "crop": crop, "compare": compare})
 
     def resolve(self, item, as_, by="user"):
-        """the user (or the inside camera, or Qwen: by) says what an unsure item is: a registered key, or NEW"""
+        """the user (or the inside camera: by) says what an unsure item is: a registered key, or NEW"""
         assert as_ == NEW or as_ in self.registered, as_
         assert any(e.get("item") == item and e["new"] for e in self.log), item
         return self._add({"resolve": item, "as": as_, "time": time.time(), "by": by})
