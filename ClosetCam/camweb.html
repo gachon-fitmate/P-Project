@@ -244,7 +244,8 @@ async function start() {
 function send() {
   const v = $("video");
   if (!running || sock.readyState !== 1 || !v.videoWidth) { if (running) setTimeout(send, 100); return; }
-  cap.width = 960; cap.height = Math.round(960 * v.videoHeight / v.videoWidth);
+  const k = 960 / Math.max(v.videoWidth, v.videoHeight);  // long side 960: >= every size the judge looks at; a portrait 960-wide frame was 190 KB and choked the phone's upload
+  cap.width = Math.round(v.videoWidth * k); cap.height = Math.round(v.videoHeight * k);
   cap.getContext("2d").drawImage(v, 0, 0, cap.width, cap.height);
   const head = new DataView(new ArrayBuffer(16));  // "SEQ1", frame number, when it was taken (ms): the same header the Pi will send
   [83, 69, 81, 49].forEach((c, i) => head.setUint8(i, c)); head.setUint32(4, ++seq, true); head.setFloat64(8, Date.now(), true);
@@ -298,13 +299,13 @@ const post = (url, o, blob) => {
 };
 function rawSay(r) {
   if (r !== raw) return;
-  say("raw", r.bad || (r.rec.state === "recording" ? `원본 ${r.sent}조각` : r.sent === r.pieces ? "원본 다 올림" : `원본 올리는 중 ${r.sent}/${r.pieces} (창 닫지 마세요)`), !!r.bad);
+  say("raw", r.bad || (r.rec.state === "recording" ? `원본 ${r.pieces}조각 (끝나면 올림)` : r.sent === r.pieces ? "원본 다 올림" : `원본 올리는 중 ${r.sent}/${r.pieces} (창 닫지 마세요)`), !!r.bad);
 }
 function startRaw() {
   const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
   if (!type) { say("raw", "이 브라우저는 원본 동영상 녹화를 못 합니다 (판정 화면만 저장)", true); return; }
   const r = raw = { folder: null, pieces: 0, sent: 0, bad: "", chain: Promise.resolve(), type, t0: Date.now() };
-  r.rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 });
+  r.rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 4e6 });  // kept on the phone until stop (putRaw): 4 Mb/s = 30 MB a minute
   r.rec.ondataavailable = e => {
     if (!e.data.size) return;
     const n = r.pieces++, v = $("video"); rawLeft++;
@@ -314,6 +315,7 @@ function startRaw() {
   r.rec.start(5000);
 }
 async function putRaw(r, n, blob, shape) {
+  while (running && r === raw) await new Promise(ok => setTimeout(ok, 500));  // live frames first: uploading 8 Mb/s alongside them stalled the judge (11-29 test)
   for (let i = 0; !r.folder && i < 600; i++) await new Promise(ok => setTimeout(ok, 500));
   if (!r.folder) { r.bad = "원본 동영상: 서버가 녹화 폴더를 주지 않아 못 올림"; return rawSay(r); }
   if (r.bad) return;
