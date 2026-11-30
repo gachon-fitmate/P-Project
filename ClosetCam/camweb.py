@@ -6,8 +6,8 @@ once, choose 'advanced -> proceed'. The page needs the key printed at the start 
 anyone's CPU. Models: models/held.pt or else match/held.pt (in use) and every 26 in models/, with its note from models/목록.txt.
 Ticking "학습용 장면 저장" keeps frames of moves seen with a still camera on this PC (collect.py); /review sorts them.
 "녹화" keeps every frame received as doorcam_web/<time>/rec/<unix time>.jpg: feeding them back to live.run in name order
-replays the session exactly (for scoring moves). Those are the frames the judge saw (960 wide, as fast as it judges); the camera's
-own video (its full size and frame rate) comes too, in 5 s pieces while it runs: doorcam_web/<time>/raw.webm (or .mp4) + raw.json.
+replays the session exactly (for scoring moves). Those are the frames the judge saw (long side 960, as fast as it judges); the camera's
+own video (its full size and frame rate, 4 Mb/s) comes too, in 5 s pieces sent after the session stops: doorcam_web/<time>/raw.webm (or .mp4) + raw.json.
 A phone stores it its own way up (held sideways, the video lies on its side, with no mark saying so), so raw.json "shape"
 keeps, piece by piece, the screen's turn (screen.orientation.angle) and the picture's size as shown: [piece, angle, w, h]."""
 import argparse, asyncio, fnmatch, ipaddress, json, queue, re, secrets, socket, tempfile, threading, time
@@ -290,6 +290,8 @@ def main():
         print(f"{s}://{h}:{a.port}/?key={KEY}", flush=True)
     print(f"포트포워딩했다면 다른 곳에서: {s}://<공인 IP>:{a.port}/?key={KEY}", flush=True)
     k, c = (None, None) if a.http else cert()
+    # open the models now, not at the first viewer: on this CPU they take ~1 min, and the 11-29 test gave up before
+    threading.Thread(target=lambda: (live.yolo(live.HELD), live.yolo(live.POSE), live.match.nets()), daemon=True).start()
     uvicorn.run(app, host="0.0.0.0", port=a.port, ssl_keyfile=k and str(k), ssl_certfile=c and str(c), log_level="warning")
 
 
