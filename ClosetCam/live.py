@@ -165,7 +165,7 @@ def registered(cid=None, bg="rembg"):
     out, (folder, cut) = {}, REG_BG[bg]
     for key, d in garments(cid).items():
         ps, f = photos(d), OUT / folder / (key.replace("/", "__") + ".npz")
-        if not f.exists() or f.stat().st_mtime < max(p.stat().st_mtime for p in ps):
+        if not f.exists() or f.stat().st_mtime < max(p.stat().st_mtime for p in [*ps, *(match.W / f"match_{m}.pt" for m in match.MODELS)]):  # new photos or a new matcher
             print(f"등록 사진 읽는 중: {key} ({len(ps)}장)", flush=True)
             f.parent.mkdir(parents=True, exist_ok=True)
             np.savez(f, *match.embed([getattr(match, cut)(imread(p)) for p in ps]))
