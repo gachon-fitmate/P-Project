@@ -13,7 +13,7 @@
 | 크롭 | 박스 영역만 자르고 옷이 아닌 픽셀을 흰색으로 덮음 | 탐지 모델의 마스크 |
 | 방향 확인 | 안내한 방향과 다른 면을 보여준 경우를 걸러냄 | ResNet18 (직접 학습) |
 | 종류 분류 | 상의 / 하의 / 외투 | ResNet18 (직접 학습) |
-| 속성 추출 | 색, 무늬, 소재 등 | OpenAI API |
+| 속성 추출 | 세부 종류, 색, 무늬, 길이 등을 정해진 값 목록에서 선택 | OpenAI API |
 | DB 등록 | 앞면 크롭 이미지와 종류를 팀 DB에 저장 | Supabase |
 
 ## 폴더 구조
@@ -50,7 +50,15 @@ pip install -r requirements.txt
 
 ## 실행
 
-웹캠 앞에서 안내에 따라 옷의 앞면과 뒷면을 보여주면, 옷이 제대로 잡힌 상태가 1초가량 유지될 때 저장하고 다음 방향으로 넘어간다.
+스페이스를 눌러 등록을 시작한 뒤, 화면 가운데의 안내선 안에 옷을 펼쳐 들고 안내에 따라 앞면과 뒷면을 보여준다. 옷이 제대로 잡힌 채 2초가량 가만히 유지되면 저장하고 다음 방향으로 넘어간다. 저장까지 남은 시간은 화면에 숫자로 표시한다.
+
+옷을 펴서 들고 있는 장면만 저장되도록 다음 조건을 둔다.
+
+- 시작 신호 뒤에만 저장한다. 옷을 들기 전에 입고 있는 옷이 등록되는 것을 막는다.
+- 탐지는 안내선 주변에서만 하고, 그 영역 밖으로 이어지는 옷은 받지 않는다.
+- 옷이 안내선의 가로나 세로를 일정 비율 이상 채워야 한다.
+- 남은 시간을 세는 동안 옷이 크게 움직이면 처음부터 다시 센다. 손이 흔들려 판정이 잠깐 끊기는 정도는 봐준다.
+- 한 장을 저장한 뒤에는 옷이 움직인 것을 확인한 다음에만 다음 방향을 받는다.
 
 ```bash
 python demo_webcam.py
@@ -62,9 +70,12 @@ python demo_webcam.py
 | `--save-raw data/raw/01_top` | 저장된 원본을 `<폴더>/<방향>/` 에 남김 (학습 데이터 수집용) |
 | `--save-crop out/` | 크롭된 이미지를 남김 |
 | `--llm` | 촬영이 끝나면 LLM으로 속성을 추출해 출력 (`OPENAI_API_KEY` 필요) |
+| `--llm-backend ollama` | 속성 추출을 OpenAI API 대신 이 PC의 소형 모델로 (Ollama 실행 필요) |
 | `--db` | 촬영이 끝나면 팀 DB에 등록 (아래 [DB 등록](#db-등록) 참고) |
+| `--no-guide` | 안내선 없이 화면 전체에서 옷을 찾음 |
 
-`q` 종료, `r` 처음부터 다시. 분류 가중치가 없으면 방향 확인과 종류 분류는 건너뛴다.
+스페이스 등록 시작(끝난 뒤에는 다음 옷), `r` 처음으로, `q` 종료. 분류 가중치가 없으면 방향 확인과 종류 분류는 건너뛴다.
+안내선의 위치와 통과 기준은 `vision/config.py` 의 "등록 진행" 항목에서 조정한다.
 
 이미 찍어 둔 사진은 다음과 같이 처리한다.
 
@@ -124,7 +135,7 @@ Colab에서는 `train_colab.ipynb` 를 위에서부터 실행한다.
 
 ## 다른 코드에서 사용
 
-프레임이 들어올 때마다 `step()` 을 호출하고, 돌려받은 문구를 화면에 표시한다.
+사용자가 등록 버튼을 누르면 `start()` 를 부르고, 프레임이 들어올 때마다 `step()` 을 호출해 돌려받은 문구와 안내선을 화면에 표시한다.
 
 ```python
 from vision.pipeline import Pipeline
@@ -132,22 +143,33 @@ from vision.session import RegistrationSession
 from vision.llm import extract_attributes
 
 session = RegistrationSession(Pipeline())
+session.start()                          # 부르기 전에는 status 가 idle 이고 저장하지 않는다
 while not session.done:
     state = session.step(frame)          # frame: PIL 이미지 또는 파일 경로
-    show(state.message, state.hint)
+    show(state.message, state.hint, state.guide)   # guide: 안내선 박스 (x1, y1, x2, y2), 프레임 픽셀 좌표
 
-attrs = extract_attributes(session.results)   # OPENAI_API_KEY 필요
+attrs = extract_attributes(session.results)   # OPENAI_API_KEY 필요. backend="ollama" 면 이 PC의 소형 모델
 ```
 
 | `state.status` | 의미 |
 |---|---|
+| `idle` | `start()` 를 기다리는 중 |
 | `waiting` | 옷을 기다리는 중. `hint` 에 통과하지 못한 이유가 들어 있다 |
-| `holding` | 옷이 잡혔고 유지 시간을 채우는 중 |
+| `holding` | 옷이 잡혔고 유지 시간을 채우는 중. `remaining` 에 남은 시간(초)이 들어 있다 |
 | `captured` | 한 장 저장됨. `message` 가 다음 방향 안내로 바뀐다 |
 | `wrong_view` | 안내한 방향과 다른 면으로 판단되어 다시 요청 |
 | `done` | 두 장 모두 저장됨 |
 
-LLM 모델과 추출 항목은 `vision/config.py` 의 `LLM_MODEL`, `ATTRIBUTES` 에서 바꾼다.
+LLM과 추출 항목은 `vision/config.py` 의 `LLM_BACKENDS`, `ATTRIBUTES` 에서 바꾼다.
+속성 추출은 OpenAI API와 이 PC에서 돌리는 소형 모델(Ollama, 기본 `gemma4:e4b`) 중에서 고를 수 있다. 입력 사진과 값 목록이 같아서 두 쪽의 정확도, 속도, 비용을 그대로 비교할 수 있다.
+
+```bash
+ollama pull gemma4:e4b                         # 처음 한 번
+python demo_webcam.py --llm-backend ollama
+```
+
+`vision_model1/.env` 에 Langfuse 키(`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`)가 있으면 LLM을 호출할 때마다 입력, 응답, 소요 시간, 토큰 사용량이 Langfuse에 기록된다. 키가 없으면 기록 없이 동작한다.
+속성 이름은 팀 DB의 `clothes.attributes` 와 같다. 색, 무늬, 길이처럼 값 목록이 있는 속성은 LLM이 그 안에서만 답하도록 응답 형식으로 제한한다. 답이 정해진 값으로 나와야 정답과 비교해 정확도를 잴 수 있고, DB에서도 같은 속성끼리 묶인다.
 
 ## DB 등록
 

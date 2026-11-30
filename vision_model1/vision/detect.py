@@ -96,9 +96,22 @@ def pick_target(detections, image_size, how=config.PICK):
     raise ValueError(f"알 수 없는 선택 기준: {how}")
 
 
-def check_ready(detection, image_size):
+def _overlap(a, b):
+    """두 박스가 겹치는 영역의 넓이."""
+    return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
+
+
+def iou(a, b):
+    """두 박스가 겹치는 정도 (0~1)."""
+    inter = _overlap(a, b)
+    return inter / max(1, _area(a) + _area(b) - inter)
+
+
+def check_ready(detection, image_size, guide=None):
     """등록에 써도 되는 사진인지 판정한다. (통과 여부, 사유)를 돌려준다.
 
+    guide(안내선 박스, 픽셀 좌표)를 주면 옷이 안내선 안에 들어왔는지로 판정하고,
+    주지 않으면 화면 전체를 기준으로 판정한다.
     사유 문자열은 화면 안내 문구로 그대로 쓸 수 있게 짧게 적었다.
     """
     if detection is None:
@@ -110,7 +123,23 @@ def check_ready(detection, image_size):
         return False, "옷이 또렷하게 보이지 않습니다"
 
     mx, my = w * config.READY_EDGE_MARGIN, h * config.READY_EDGE_MARGIN
-    if x1 <= mx or y1 <= my or x2 >= w - mx or y2 >= h - my:
+    cut = x1 <= mx or y1 <= my or x2 >= w - mx or y2 >= h - my
+
+    if guide is not None:
+        # 탐지 영역 끝에 닿은 박스는 영역 밖으로 이어지는 옷이다. 입고 있는 옷이 대표적인데,
+        # 화면 아래로 이어지기 때문에 여기서 걸러진다.
+        if cut:
+            return False, "옷 전체가 네모 안에 들어오게 해 주세요"
+        # 안내선과의 IoU는 박스 모양까지 같아야 높게 나와서 바지처럼 길쭉한 옷이 불리하다.
+        # 옷 박스가 안내선 안에 얼마나 들어왔는지와 크기를 따로 본다.
+        if _overlap(detection.box, guide) / max(1, _area(detection.box)) < config.GUIDE_MIN_INSIDE:
+            return False, "옷을 네모 안에 맞춰 주세요"
+        span = max((x2 - x1) / max(1, guide[2] - guide[0]), (y2 - y1) / max(1, guide[3] - guide[1]))
+        if span < config.GUIDE_MIN_SPAN:
+            return False, "옷을 펼쳐서 네모에 더 크게 보여 주세요"
+        return True, "ok"
+
+    if cut:
         return False, "옷이 화면 밖으로 나갔습니다"
 
     if _area(detection.box) / (w * h) < config.READY_MIN_AREA:

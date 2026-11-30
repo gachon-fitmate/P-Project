@@ -55,9 +55,10 @@ def front_image(results):
     return results[0].image
 
 
-def _to_jpeg(image):
+def _to_png(image):
+    """DB의 기존 사진과 같은 PNG로 저장한다. 손실이 없어 배경을 지운 경계가 그대로 남는다."""
     buf = io.BytesIO()
-    image.convert("RGB").save(buf, format="JPEG", quality=95)
+    image.convert("RGB").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 
@@ -67,7 +68,7 @@ def build_record(payload, size, category, name, user_id):
     id와 저장 경로는 폴더 단위로 옷을 올리는 기존 등록 스크립트와 같은 규칙으로 만든다.
     저장 경로의 첫 폴더가 사용자 ID여야 본인 사진만 읽도록 한 저장소 정책에 맞는다.
     """
-    source_path = f"registered/{name}.jpg"
+    source_path = f"registered/{name}.png"
     item_id = str(uuid5(NAMESPACE_URL, f"ai-closet:{user_id}:{source_path}"))
     digest = hashlib.sha256(payload).hexdigest()
     return {
@@ -77,9 +78,9 @@ def build_record(payload, size, category, name, user_id):
         "category": category,
         "source_path": source_path,
         "image_bucket": BUCKET,
-        "image_path": f"{user_id}/{item_id}/{digest}.jpg",
+        "image_path": f"{user_id}/{item_id}/{digest}.png",
         "image_sha256": digest,
-        "image_mime_type": "image/jpeg",
+        "image_mime_type": "image/png",
         "image_width": size[0],
         "image_height": size[1],
     }
@@ -96,7 +97,7 @@ def register_garment(results, name=None, client=None, user_id=None):
         raise ValueError("옷의 종류가 정해지지 않아 등록할 수 없습니다. weights/category.pt 가 필요합니다.")
 
     image = front_image(results)
-    payload = _to_jpeg(image)
+    payload = _to_png(image)
     if len(payload) > MAX_BYTES:
         raise ValueError("이미지가 6MB를 넘어 저장소에 올릴 수 없습니다.")
 

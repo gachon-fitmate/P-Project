@@ -4,15 +4,20 @@
     python demo_webcam.py --source 1                   # 다른 카메라
     python demo_webcam.py --save-raw data/raw/01_top   # 저장된 원본을 학습 데이터 폴더에 모으기
     python demo_webcam.py --llm                        # 촬영이 끝나면 LLM으로 속성 추출
+    python demo_webcam.py --llm-backend ollama         # 속성 추출을 이 PC의 소형 모델로
     python demo_webcam.py --db                         # 촬영이 끝나면 팀 DB에 등록
+    python demo_webcam.py --no-guide                   # 안내선 없이 화면 전체에서 옷을 찾기
 
 분류 가중치(weights/view.pt, weights/category.pt)가 없으면 해당 단계는 건너뛴다.
 --llm 을 쓰려면 OPENAI_API_KEY 환경변수가, --db 를 쓰려면 .env 에 Supabase 접속 값이 있어야 한다.
-키: q 종료, r 처음부터 다시
+.env 에 Langfuse 키가 있으면 LLM 호출 기록이 Langfuse에 남는다.
+소형 모델을 쓰려면 Ollama가 실행 중이고 config.LLM_BACKENDS 에 적힌 모델이 받아져 있어야 한다.
+키: 스페이스 등록 시작(끝난 뒤에는 다음 옷), r 처음으로, q 종료
 """
 
 import argparse
 import dataclasses
+import math
 import time
 from pathlib import Path
 
@@ -25,6 +30,7 @@ from vision.pipeline import Pipeline
 from vision.session import RegistrationSession
 
 WINDOW = "Fitmate - garment registration"
+IDLE_MESSAGE = "스페이스를 누르면 등록을 시작합니다"
 # OpenCV의 putText는 한글을 그리지 못해서 PIL로 그린다. 운영체제별 기본 한글 글꼴 위치.
 FONT_PATHS = [
     "C:/Windows/Fonts/malgunbd.ttf",
@@ -55,9 +61,25 @@ def draw_overlay(frame_bgr, state, font, small_font, category=None):
     d = ImageDraw.Draw(img, "RGBA")
     w, h = img.size
 
+    if state.guide:
+        # 안내선 바깥을 살짝 어둡게 해서 옷을 맞출 자리가 눈에 들어오게 한다
+        gx1, gy1, gx2, gy2 = state.guide
+        for area in ((0, 0, w, gy1), (0, gy2, w, h), (0, gy1, gx1, gy2), (gx2, gy1, w, gy2)):
+            d.rectangle(area, fill=(0, 0, 0, 90))
+        d.rectangle(state.guide, outline=(255, 255, 255, 230), width=max(2, w // 320))
+
     if state.box:
         color = BOX_COLORS.get(state.status, (255, 150, 30))
         d.rectangle(state.box, outline=color + (255,), width=max(3, w // 200))
+
+    if state.remaining is not None and font is not None:
+        # 저장까지 남은 시간을 크게 세어 준다. 언제 찍히는지 알아야 옷을 펴고 기다릴 수 있다
+        count = str(max(1, math.ceil(state.remaining)))
+        cx, cy = ((state.guide[0] + state.guide[2]) / 2, (state.guide[1] + state.guide[3]) / 2) \
+            if state.guide else (w / 2, h / 2)
+        big = font.font_variant(size=h // 4)
+        d.text((cx, cy), count, font=big, fill=(255, 255, 255, 235), anchor="mm",
+               stroke_width=max(2, h // 180), stroke_fill=(0, 0, 0, 200))
 
     bar_h = int(h * 0.19)
     d.rectangle((0, 0, w, bar_h), fill=(0, 0, 0, 170))
@@ -83,11 +105,13 @@ def print_attributes(attrs):
     for key, value in attrs.items():
         if key == "category" and value:
             value = config.KOREAN.get(value, value)
+        if isinstance(value, list):
+            value = ", ".join(value)
         print(f"  {key:<{width}}  {value}")
 
 
 def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, use_llm=False,
-        use_db=False):
+        use_db=False, guide=config.GUIDE_BOX, llm_backend=config.LLM_BACKEND):
     """등록을 한 번 이상 진행하고, 마지막 세션을 돌려준다."""
     db_client = None
     if use_db:
@@ -103,7 +127,7 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
         raise SystemExit(f"카메라(또는 영상)를 열 수 없습니다: {source}")
 
     pipeline = Pipeline(weight_dir)
-    session = RegistrationSession(pipeline)
+    session = RegistrationSession(pipeline, guide=guide)
     font = small_font = None
     last_message = None
 
@@ -116,6 +140,9 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
 
         saved_before = len(session.results)
         state = session.step(to_pil(frame))
+        if state.status == "idle":
+            # 실제 서비스에서는 화면의 등록 버튼이 하는 일을 여기서는 스페이스 키가 대신한다
+            state = dataclasses.replace(state, message=IDLE_MESSAGE)
 
         if len(session.results) > saved_before:
             view = session.results[-1].view
@@ -148,7 +175,11 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
                 show_waiting("속성을 추출하는 중입니다")
                 from vision.llm import extract_attributes
                 try:
-                    print_attributes(extract_attributes(session.results))
+                    began = time.perf_counter()
+                    attrs = extract_attributes(session.results, backend=llm_backend)
+                    model = config.LLM_BACKENDS[llm_backend]["model"]
+                    print(f"[llm] {model} / {time.perf_counter() - began:.1f}초")
+                    print_attributes(attrs)
                 except Exception as e:
                     print(f"[llm] 속성 추출 실패: {e}")
 
@@ -165,10 +196,18 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
         if key == ord("q"):
             break
         if key == ord("r"):
-            session = RegistrationSession(pipeline)
+            session = RegistrationSession(pipeline, guide=guide)
+        if key == ord(" "):
+            if session.done:
+                session = RegistrationSession(pipeline, guide=guide)
+            if not session.started:
+                session.start()
 
     cap.release()
     cv2.destroyAllWindows()
+    if use_llm:
+        from vision import llm
+        llm.flush()
     return session
 
 
@@ -180,11 +219,17 @@ def main():
                    help="저장된 원본 프레임을 <폴더>/<방향>/ 아래에 남긴다. 예) data/raw/01_top")
     p.add_argument("--save-crop", default=None, help="크롭된 이미지를 남길 폴더")
     p.add_argument("--llm", action="store_true", help="촬영이 끝나면 LLM으로 속성을 추출한다")
+    p.add_argument("--llm-backend", choices=list(config.LLM_BACKENDS), default=None,
+                   help="속성 추출에 쓸 LLM. 주면 --llm 도 켜진다 (기본: config.LLM_BACKEND)")
     p.add_argument("--db", action="store_true", help="촬영이 끝나면 팀 DB에 등록한다")
+    p.add_argument("--no-guide", action="store_true", help="안내선 없이 화면 전체에서 옷을 찾는다")
     args = p.parse_args()
 
     source = int(args.source) if args.source.isdigit() else args.source
-    run(source, args.weights, args.save_raw, args.save_crop, args.llm, args.db)
+    run(source, args.weights, args.save_raw, args.save_crop,
+        use_llm=args.llm or args.llm_backend is not None, use_db=args.db,
+        guide=None if args.no_guide else config.GUIDE_BOX,
+        llm_backend=args.llm_backend or config.LLM_BACKEND)
 
 
 if __name__ == "__main__":
