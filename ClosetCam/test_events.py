@@ -11,15 +11,15 @@ def test_events():
     out = camweb.OUT / "20261129-120000-000001"
     (out / "track").mkdir(parents=True)
     (out / "track" / "a.jpg").write_bytes(b"jpg")
-    e = {"item": "U1", "kind": "확인필요", "p": .52, "candidates": ["셔츠", "코트"], "twin": None, "vl": "셔츠", "without": "U1 (셔츠, 코트 일 수 있음)",
-         "vl_why": "Same logo as candidate 1.", "compare": [{"against": "photos", "best": "셔츠", "p": .52, "alike": ["셔츠", "코트"]}]}
+    e = {"item": "U1", "kind": "확인필요", "p": .52, "candidates": ["셔츠", "코트"], "twin": None,
+         "compare": [{"against": "photos", "best": "셔츠", "p": .52, "alike": ["셔츠", "코트"]}]}
     t = time.time()
     live.event(out, "models/held.pt", "out", t, t + 1, "track/a.jpg")
     v = live.event(out, "models/held.pt", "in", t + 10, t + 11.5, "track/a.jpg", {**e, "item": "셔츠", "kind": "등록"}, cut=True, reg_bg="seg",
                    camera="door", start_seq=41, end_seq=57, gap=False)
     assert v["cut"] is True and v["reg_bg"] == "seg" and (v["camera"], v["start_seq"], v["end_seq"], v["gap"]) == ("door", 41, 57, False)
-    assert v["result"] == "등록" and v["garment"] == "셔츠" and v["qwen"]["answer"] == "셔츠" and v["model"] == "held"
-    assert v["qwen"]["why"] == "Same logo as candidate 1." and v["compare"][0]["alike"] == ["셔츠", "코트"] and v["compare"][0]["db_ids"] == [None, None]
+    assert v["result"] == "등록" and v["garment"] == "셔츠" and v["model"] == "held" and "qwen" not in v
+    assert v["compare"][0]["alike"] == ["셔츠", "코트"] and v["compare"][0]["db_ids"] == [None, None]
     assert v["crop"] == "doorcam_web/20261129-120000-000001/track/a.jpg" and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", v["time"]), v
     c, k = TestClient(camweb.app), camweb.KEY
     got = c.get("/api/events", params={"key": k}).json()["events"]

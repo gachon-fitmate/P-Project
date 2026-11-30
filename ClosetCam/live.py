@@ -12,7 +12,6 @@ import cv2
 import numpy as np
 import db
 import match
-import vl
 from track import NEW, REGISTERED, UNSURE, Track
 
 ROOT = Path(__file__).resolve().parent
@@ -127,13 +126,12 @@ def event(out, held, action, start, end, crop, e=None, **more):
     """one call as the other parts read it (README: 판정 로그). e: the move from Track.move (None: not a garment)"""
     c = Path(out) / crop
     v = {"time": stamp(end), "start": stamp(start), "session": Path(out).name, "model": Path(held).stem, "action": action,
-         "result": "옷 아님", "garment": None, "db_id": None, "p": None, "candidates": [], "twin": None, "qwen": None,
+         "result": "옷 아님", "garment": None, "db_id": None, "p": None, "candidates": [], "twin": None,
          "crop": c.relative_to(ROOT).as_posix() if c.is_relative_to(ROOT) else str(c), "compare": [], **more}
     if e:
         ids = db.ids()
         v.update(result=e["kind"], garment=e["item"], db_id=ids.get(e["item"]), p=e["p"], candidates=e["candidates"], twin=e["twin"],
-                 compare=[{**x, "db_ids": [ids.get(k) for k in x["alike"]]} for x in e.get("compare", [])],
-                 qwen={"answer": e["vl"], "without": e["without"], "why": e.get("vl_why")} if "vl" in e else None)
+                 compare=[{**x, "db_ids": [ids.get(k) for k in x["alike"]]} for x in e.get("compare", [])])
     with _events, EVENTS.open("a", encoding="utf-8") as f:
         f.write(json.dumps(v, ensure_ascii=False) + "\n")
     return v
@@ -312,9 +310,8 @@ def who(e):
 
 
 def line(e):
-    """one move for the screen and the log; asked to Qwen: what the matcher alone said beside what Qwen made of it"""
-    s = f"{e['to'][11:19]} {'입고' if e['action'] == 'in' else '출고'} · {e['kind']} · {who(e)} · {e['p']:.2f}{' · ' + e['twin'] + '와 같은 옷 한 벌 더' if e['twin'] else ''}"
-    return s + (f" · [Qwen 없이: 확인필요 {e['without']} | Qwen: {e['vl']}]" if "vl" in e else "")
+    """one move for the screen and the log"""
+    return f"{e['to'][11:19]} {'입고' if e['action'] == 'in' else '출고'} · {e['kind']} · {who(e)} · {e['p']:.2f}{' · ' + e['twin'] + '와 같은 옷 한 벌 더' if e['twin'] else ''}"
 
 
 def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, closet=None, held=None, on_frame=None, on_move=None, cut=False, reg_bg="rembg",
@@ -338,8 +335,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
         except Exception as x:  # no network: the last pull is used
             print("DB 연결 실패, 마지막으로 받은 목록을 씀:", type(x).__name__, x, flush=True)
     mine = registered(cid, reg_bg) if closet is None else closet
-    t = Track(mine, out, match.decide, vl.MARGIN if vl.on() else match.MARGIN, match.twins(mine), inside(cid) if closet is None else None)
-    folders = garments(cid) if closet is None else {}  # registration photos, for the VL
+    t = Track(mine, out, match.decide, match.MARGIN, match.twins(mine), inside(cid) if closet is None else None)
     print(f"등록된 옷 {len(t.registered)}벌. 시작합니다.", flush=True)
     ev, todo, lines = Events(side), queue.Queue(), [f"등록 {len(t.registered)}벌 · 옷장은 {'오른쪽' if side == 'right' else '왼쪽'} · q: 종료"]
 
@@ -361,23 +357,6 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                 e = t.move(action, [x[ok] for x in frames], start, end, crop=name)
                 if e is None:  # the same garment going the same way again: still that move
                     continue
-                cands = {k: [imread(p) for p in photos(folders[k])] for k in e["candidates"] if k in folders}
-                if e["kind"] == UNSURE and cands and vl.on():
-                    try:
-                        why = []
-                        ans = vl.ask(cv2.imread(str(Path(out) / name)), cands, why=why)
-                        e = {**e, "vl_why": why[0] if why else None}
-                        said = ans or "모름"
-                    except Exception as x:  # the user is asked, as without the VL
-                        print("VL 실패:", type(x).__name__, x, flush=True)
-                        ans, said = None, "실패"
-                    if ans not in (None, NEW, e["candidates"][0]):  # it named another garment than the most alike: the user decides
-                        ans, said = None, f"{ans}? (1순위와 달라 사용자에게)"
-                    without = who(e)
-                    if ans:
-                        t.resolve(e["item"], ans, by="qwen")
-                        e = {**e, "item": e["item"] if ans == NEW else ans, "kind": NEW if ans == NEW else REGISTERED, "candidates": []}
-                    e = {**e, "vl": said, "without": without}
                 print(line(e), flush=True)
                 event(out, held, action, start, end, name, e, cut=cut, reg_bg=reg_bg, **seqs)
                 if db.on():
