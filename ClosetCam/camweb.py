@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 import collect
 import live
 
@@ -245,6 +245,71 @@ async def ws(sock: WebSocket, key: str = "", model: str = "", side: str = "right
         pass
     finally:
         frames.put(None)  # live.run judges what is left, then ends
+
+
+MAX_VIDEO = 2 * 1024 ** 3
+JOBS = {}  # folder: {"frames", "moves", "done", "error"} of a recorded file sent to /api/video
+VIDEO_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>영상 넣기</title><body style="font-family:sans-serif;max-width:640px;margin:16px auto;padding:0 16px">
+<h3>녹화 영상 넣기</h3><form id="f"><input type="file" name="file" accept="video/*" required>
+<p>옷장 쪽: <select name="side"><option value="right">오른쪽</option><option value="left">왼쪽</option></select>
+<p><button>올리기</button></form><pre id="o"></pre><script>
+const key = new URLSearchParams(location.search).get("key") || "", o = document.getElementById("o");
+document.getElementById("f").onsubmit = e => {
+  e.preventDefault(); const d = new FormData(e.target); d.append("key", key); o.textContent = "올리는 중...";
+  const x = new XMLHttpRequest(); x.open("POST", "/api/video");
+  x.upload.onprogress = p => o.textContent = "올리는 중 " + Math.round(100 * p.loaded / p.total) + "%";
+  x.onload = () => { if (x.status != 200) return o.textContent = x.responseText; const f = JSON.parse(x.responseText).folder;
+    const tick = async () => { const j = await (await fetch(`/api/video/${f}?key=${key}`)).json();
+      o.textContent = `${f}\\n프레임 ${j.frames}${j.done ? " · 끝" : " · 판정 중"}${j.error ? "\\n오류: " + j.error : ""}\\n\\n` + j.moves.join("\\n");
+      if (!j.done) setTimeout(tick, 2000); }; tick(); };
+  x.send(d); };
+</script>"""
+
+
+@app.get("/video")
+def video_page():
+    return HTMLResponse(VIDEO_PAGE)
+
+
+@app.post("/api/video")
+def api_video(key: str = Form(""), side: str = Form("right"), file: UploadFile = File(...)):
+    """a recorded file, judged as if it had just been live (live.video): the page polls /api/video/<folder>"""
+    check(key)
+    if side not in ("left", "right"):
+        raise HTTPException(400, "side")
+    out = OUT / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    out.mkdir(parents=True)
+    path = out / ("upload" + (Path(file.filename or "").suffix.lower() or ".mp4"))
+    with path.open("wb") as f:
+        while b := file.file.read(1 << 20):
+            if f.tell() + len(b) > MAX_VIDEO:
+                raise HTTPException(413, "2 GB까지")
+            f.write(b)
+    job = JOBS[out.name] = {"frames": 0, "moves": [], "done": False, "error": None}
+
+    def seen(d, l, busy):
+        job["frames"] += 1
+        job["moves"] = l[1:]
+
+    def work():
+        try:
+            live.run(live.video(path), side, window=False, out=out, wait=True, held=live.HELD, on_frame=seen)
+        except BaseException as e:
+            job["error"] = str(e) or type(e).__name__
+        job["done"] = True
+        (out / "moves.txt").write_text("\n".join(job["moves"]), encoding="utf-8")
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"folder": out.name}
+
+
+@app.get("/api/video/{folder}")
+def api_video_state(folder: str, key: str = ""):
+    check(key)
+    if folder not in JOBS:
+        raise HTTPException(404, "없는 작업")
+    return JOBS[folder]
 
 
 def cert():
