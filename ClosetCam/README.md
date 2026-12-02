@@ -61,9 +61,10 @@ GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용
 | `db.py` | 팀 DB(Supabase `clothes`)와 주고받기. 꺼져 있으면 아무것도 안 함 |
 | `test_db.py` | 가짜 Supabase 서버로 `db.py` 시험, `python test_db.py` |
 | `test_events.py` | 판정 로그와 `/api/events`·`/api/crop` 시험 |
-| `camweb.py`, `camweb.html` | 브라우저 카메라 페이지(https, key 필요). 등록·모델 선택·녹화·실시간 판정 |
+| `camweb.py`, `camweb.html` | 브라우저 카메라 페이지(https, key 필요). 등록·모델 선택·녹화·실시간 판정. `/video?key=...`: 녹화 영상 올려 판정(2GB까지) |
 | `collect.py`, `camweb_review.html` | "학습용 장면 저장" 장면 → `/review`에서 사람이 맞음/옷 아님/버림 → `collect/approved` |
 | `more_data.py` | 녹화에서 학습 장면 만들기(`label`), 빈 옷걸이 녹화에 ATR 옷 합성(`synth`, `yolo/raw/data` 필요) |
+| `synth_df2.py` | 빈 장면에 DeepFashion2 옷 합성(`datasets/deepfashion2/crops` 필요, 비상업·배포 금지) |
 | `finetune.py` | 확인한 장면으로 26 미세 학습(`test` / `final <이름>`), CPU. `collect/synth_base` 필요 |
 | `pack_local.bat` | GitHub에 없는 이 PC 자료를 `fitmate_local.tar`로 묶음 |
 
