@@ -40,6 +40,30 @@ ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python pi_cam.py <�
 
 GPIO 줄은 한 프로그램만 잡을 수 있습니다. 카메라 2대를 각각 `pi_cam.py`로 띄우면 `--door`는 한쪽에만 줄 수 있으니, 둘 다 문에 맞춰 끄려면 한 프로그램이 두 카메라를 맡게 바꿔야 합니다.
 
+## ESP32 (옷장 LED)
+
+ESP32-D0WD-V3(4MB)를 파이 USB에 꽂으면 드라이버 없이 `/dev/ttyUSB0`(CP2102)으로 잡힙니다. 칸 LED 배선·명령은 `ClosetCam/README.md`의 "옷장 LED".
+
+처음 한 번 MicroPython과 펌웨어를 넣기 (파이에서, `~/fitmate/esp/`):
+
+```bash
+cd ~/fitmate/esp
+curl -O https://micropython.org/resources/firmware/ESP32_GENERIC-20260824-v1.29.0.bin
+~/fitmate/venv/bin/esptool --port /dev/ttyUSB0 erase-flash
+~/fitmate/venv/bin/esptool --port /dev/ttyUSB0 --baud 115200 write-flash -z 0x1000 ESP32_GENERIC-20260824-v1.29.0.bin
+```
+
+`esp_led/main.py`를 고칠 때마다 (파이로 복사한 뒤):
+
+```bash
+~/fitmate/venv/bin/mpremote connect /dev/ttyUSB0 cp main.py :main.py + reset
+~/fitmate/venv/bin/python ~/fitmate/pi_led.py --test 3      # PONG OK L3 ON / OK ALL OFF
+```
+
+- 460800 속도에서는 전송이 끊겨서 115200으로 씁니다(1.7MB에 약 2분).
+- 원래 들어 있던 블루투스 예제(SerialToSerialBT, "ESP32-BT-Slave")는 `~/fitmate/esp/backup_bt_example_4MB.bin`에 통째로 백업해 두었습니다. 되돌리려면 `esptool write-flash 0 backup_bt_example_4MB.bin`.
+- 플래시나 `mpremote` 중에는 `pi_led.py`를 멈춥니다(포트를 한 프로그램만 잡음).
+
 ## 다른 PC에서 처음 연결 (PC마다 한 번)
 
 파이와 같은 와이파이에 연결한 뒤, 이 저장소의 `ClosetCam` 폴더에서:

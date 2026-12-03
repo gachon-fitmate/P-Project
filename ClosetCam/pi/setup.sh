@@ -15,9 +15,11 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 pip install ultralytics ncnn pnnx onnx onnxslim onnxruntime
 # pi_cam.py: websockets to the server; gpiozero (door sensor) and picamera2 come from the system
 pip install websockets
+# pi_led.py: pyserial to the ESP32; esptool/mpremote put MicroPython and esp_led/main.py on it
+pip install pyserial esptool mpremote
 pip list 2>/dev/null | grep -qi '^nvidia' && echo "WARNING: CUDA wheels got in"
 python - <<'PY'
-import platform, cv2, numpy, torch, ultralytics, ncnn, onnxruntime, websockets, gpiozero
+import platform, cv2, numpy, torch, ultralytics, ncnn, onnxruntime, websockets, gpiozero, serial
 print("python", platform.python_version(), "| cv2", cv2.__version__, "| numpy", numpy.__version__,
       "| torch", torch.__version__, "| ultralytics", ultralytics.__version__,
       "| ncnn", ncnn.__version__, "| onnxruntime", onnxruntime.__version__)
