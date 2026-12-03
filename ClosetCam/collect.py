@@ -3,8 +3,11 @@ A session that ticked "학습용 장면 저장" keeps, while the camera holds st
   - frames around every in/out move (the 26's own boxes as the labels to check)
   - now and then a frame with no garment at all (so that the next 26 learns what is not one)
 collect/pending/<session>/<n>.jpg + .json  ->  /review: 맞음 / 옷 아님 / 버림  ->  collect/approved/images, labels (YOLO format)"""
-import json, re, time
+import json
+import re
+import time
 from pathlib import Path
+
 import cv2
 import numpy as np
 

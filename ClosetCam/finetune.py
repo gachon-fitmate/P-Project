@@ -3,10 +3,12 @@
   python finetune.py final <name>  train on every checked scene -> models/<name>.pt
 Real scenes x5 + 200 synthetic ones from the 26's own data (collect/synth_base: so that what it knew is not forgotten)
 + the rail synthetic scenes of more_data.py synth (collect/synth), if any. Base: match/held.pt (6차, public). CPU. To use the result: copy it to models/held.pt."""
-import shutil, sys
+import shutil
+import sys
 from pathlib import Path
-from ultralytics import YOLO
+
 import live
+from ultralytics import YOLO
 
 C = Path(__file__).resolve().parent
 A, BASE, W = C / "collect/approved", C / "match/held.pt", C / "collect/ft"

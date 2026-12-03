@@ -4,6 +4,7 @@ FashionCLIP shortlists which registered garments each cut-out could be.
 Bench on saved frames (CPU): OWLv2 3 s + SAM ~4 s per frame; SegFormer-clothes merged a held garment into the shirt,
 Grounding DINO missed a motion-blurred held garment, OWLv2 caught both."""
 from functools import lru_cache
+
 import numpy as np
 import torch
 from PIL import Image, ImageDraw

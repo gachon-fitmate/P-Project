@@ -1,7 +1,12 @@
 """the call log the other parts read: live.event -> events.jsonl -> camweb /api/events, /api/crop"""
-import json, re, tempfile, time
+import json
+import re
+import tempfile
+import time
 from pathlib import Path
-import live, camweb
+
+import camweb
+import live
 from fastapi.testclient import TestClient
 
 

@@ -19,10 +19,10 @@ import base64
 import datetime
 import io
 import ipaddress
-from functools import partial
 import json
 import socket
 import time
+from functools import partial
 from pathlib import Path
 
 import uvicorn
@@ -30,7 +30,6 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
-
 from vision import config
 from vision.session import RegistrationSession
 

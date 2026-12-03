@@ -9,7 +9,6 @@ import cv2
 
 from hanger_detection import require_yolo
 
-
 ROOT = Path(__file__).resolve().parent
 HOOK_WEIGHTS = ROOT / "hanger_runs" / "detect-2" / "weights" / "best.pt"
 DATASET = ROOT / "hanger_state_dataset"

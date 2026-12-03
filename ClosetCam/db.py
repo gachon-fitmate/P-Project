@@ -6,9 +6,12 @@ Unset -> off: everything stays on this PC exactly as before.
   push(e): after a move of a DB garment, the columns the table has get it; what it has no column for -> db_local.jsonl.
   inside(): is_available as pulled: a DB garment starts in or out of the closet as the DB says (track.Track inside=).
 Unregistered / unsure garments have no row: they stay in the local log (track.jsonl) only."""
-import json, os, shutil
+import json
+import os
+import shutil
 from datetime import datetime
 from pathlib import Path
+
 import requests
 
 ROOT = Path(__file__).resolve().parent
