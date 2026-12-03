@@ -11,6 +11,8 @@ llamacpp/
 db_cache/
 db_local.jsonl
 camweb_key.txt
+pi_stream_key.txt
+pi/pi_stream_key.txt
 camweb_cert/
 fitmate_local.tar
 *.MOV

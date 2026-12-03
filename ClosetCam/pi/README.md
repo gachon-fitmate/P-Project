@@ -59,6 +59,30 @@ ssh fitmate-admin@fitmate-pi.local "bash ~/fitmate/run_all.sh 192.168.0.83"
 
 서버 key는 파이의 `~/fitmate/camweb_key.txt`(서버의 `camweb_key.txt` 사본)에서 읽습니다. 기록: `~/fitmate/logs/pi_cam.log`, `incam.log`(옷걸이 이벤트는 여기에만 남김).
 
+기록 짝 맞추기(문 카메라 입고 ↔ 내부 카메라 새 옷걸이, 입고 10초 전~60초 뒤): `ssh fitmate-admin@fitmate-pi.local "python3 ~/fitmate/pair_log.py"`
+
+## camweb 없이 (`pi_stream.py` + `live.py --url`)
+
+서버 PC 없이 아무 PC에서 판정할 때. 파이는 문 카메라를 MJPEG 스트림으로 내보내고, PC의 `live.py`가 그 주소를 카메라처럼 받아 판정합니다(모델은 저장소의 `match/`, 결과는 `events.jsonl`과 `.env`가 있으면 팀 DB). 와이파이가 끊기면 PC 쪽이 2초마다 다시 붙습니다. 웹 페이지·녹화·옷 등록 화면은 없습니다(등록은 `live.py --add` 또는 팀 DB).
+
+1. 파이: `pi_stream.py`를 `~/fitmate/`에 복사하고 실행 → 줄에 나온 명령(주소와 key 포함)을 PC에서 씀
+
+```powershell
+scp pi\pi_stream.py fitmate-admin@fitmate-pi.local:fitmate/
+```
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python pi_stream.py --cam 2"
+```
+
+2. 아무 PC (이 저장소를 받고 `ClosetCam`에서, `pip install -r requirements.txt`, 모델은 `git lfs pull`):
+
+```powershell
+python live.py --url "http://fitmate-pi.local:8090/stream?key=<파이가 알려 준 key>" --side right
+```
+
+창에 상자와 판정이 나옵니다(`q`로 끝, 창 없이: `--no-window`). key는 파이의 `~/fitmate/pi_stream_key.txt`(처음 실행 때 만들어짐, GitHub에 올리지 않음). 이 방식에는 문 센서로 카메라를 끄는 기능이 없습니다(계속 보냄). 내부 카메라는 `run_all.sh`처럼 파이에서 따로 돌립니다.
+
 ## ESP32 (옷장 LED)
 
 ESP32-D0WD-V3(4MB)를 파이 USB에 꽂으면 드라이버 없이 `/dev/ttyUSB0`(CP2102)으로 잡힙니다. 칸 LED 배선·명령은 `ClosetCam/README.md`의 "옷장 LED".
