@@ -247,6 +247,57 @@ async def ws(sock: WebSocket, key: str = "", model: str = "", side: str = "right
         frames.put(None)  # live.run judges what is left, then ends
 
 
+LED = {"sock": None, "waiting": {}}  # the Pi on /ws/led (pi_led.py) and the /api/led calls waiting for its answer
+LED_SLOTS = 8
+
+
+@app.websocket("/ws/led")
+async def ws_led(sock: WebSocket, key: str = ""):
+    """the Pi with the closet LEDs dials in and stays; a newer connection takes over from an older one"""
+    if not secrets.compare_digest(key, KEY):
+        await sock.close(1008)
+        return
+    await sock.accept()
+    LED["sock"] = sock
+    try:
+        while True:
+            m = json.loads(await sock.receive_text())  # the ESP's answer to one command
+            if (f := LED["waiting"].get(m.get("id"))) and not f.done():
+                f.set_result(m)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if LED["sock"] is sock:
+            LED["sock"] = None
+
+
+@app.post("/api/led")
+async def api_led(key: str = Form(""), slot: int = Form(0), on: int = Form(1), secs: float = Form(10), color: str = Form(""),
+                  all_off: int = Form(0)):
+    """lights the LED of rail slot 1-8 (clothes.storage_location) for secs (0: until turned off), or turns it / all off.
+    -> {"ok", "reply"}: the ESP's own answer, e.g. "OK L3 ON". 503: the Pi is not connected, 504: it did not answer"""
+    check(key)
+    if not all_off and not 1 <= slot <= LED_SLOTS:
+        raise HTTPException(400, f"slot는 1~{LED_SLOTS}입니다.")
+    if not 0 <= secs <= 3600 or color and not re.fullmatch(r"[0-9A-Fa-f]{6}", color):
+        raise HTTPException(400, "secs는 0~3600, color는 RRGGBB입니다.")
+    if (sock := LED["sock"]) is None:
+        raise HTTPException(503, "LED 파이(pi_led.py)가 연결돼 있지 않습니다.")
+    i = secrets.token_hex(8)
+    m = {"id": i, "all_off": True} if all_off else {"id": i, "slot": slot, "on": bool(on), "secs": secs, "color": color}
+    LED["waiting"][i] = f = asyncio.get_running_loop().create_future()
+    try:
+        await sock.send_text(json.dumps(m))
+        r = await asyncio.wait_for(f, 5)
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "LED 파이가 응답하지 않습니다.")
+    except RuntimeError:  # the socket went away meanwhile
+        raise HTTPException(503, "LED 파이 연결이 끊겼습니다.")
+    finally:
+        LED["waiting"].pop(i, None)
+    return {"ok": bool(r.get("ok")), "reply": r.get("reply", "")}
+
+
 MAX_VIDEO = 2 * 1024 ** 3
 JOBS = {}  # folder: {"frames", "moves", "done", "error"} of a recorded file sent to /api/video
 VIDEO_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">

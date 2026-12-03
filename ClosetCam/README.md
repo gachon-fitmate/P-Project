@@ -32,6 +32,14 @@ python3 pi_cam.py <서버 IP> <key>     # 옷장이 왼쪽이면 --side left, �
 - 모델은 서버에서 고름: 기본은 "현재 사용", 다른 것은 `--model 26s_15_all_60ep`처럼 웹 페이지의 이름. 서버 인증서를 확인하려면 서버의 `camweb_cert/cert.pem`을 파이에 복사해 `--cert cert.pem`.
 - 문 자석 센서: `--door 18`이면 문이 열려 있을 때만 카메라를 켭니다(리드 스위치: 12번 핀 GPIO18 ↔ 9번 핀 GND, 자석이 붙으면 닫힘). 0.2초 넘게 이어진 변화만 인정하고, 닫힌 뒤에도 `--tail`(기본 1초)만큼 더 찍어 마지막 출입을 끝까지 봅니다. 닫혀 있는 동안은 카메라를 놓고(꺼짐) 아무것도 안 보내며, 서버 연결과 프레임 번호는 그대로 이어집니다. 다시 열 때 USB 카메라는 첫 장까지 약 1초 걸립니다. `test_pi_cam.py`가 판단 규칙을 시험합니다.
 
+### 옷장 LED (`pi_led.py`, `esp_led/main.py`)
+서버가 옷의 칸(`clothes.storage_location`, 1~8)을 알려 주면 그 칸의 LED를 켭니다: 서버 → 파이(무선) → ESP32(USB 시리얼) → NeoPixel.
+- 배선: 칸마다 NeoPixel(WS2812B) 모듈 1개, 1번 칸부터 8번 칸까지 `DOUT → DIN`, `5V OUT+ → 5V IN+`, `GND → GND`로 이음. 1번 칸의 DIN ← ESP32 **GPIO16**(330Ω 거쳐), 5V IN+ ← ESP32 5V(VIN), GND ← ESP32 GND. 이은 순서가 곧 칸 번호
+- ESP32: MicroPython(v1.29.0, `ESP32_GENERIC`) 위에 `esp_led/main.py`를 `main.py`로 넣음. 한 줄 명령: `L3 ON 10 00AAFF`(3번 칸 10초, 색 생략하면 흰색, 0초면 계속), `L3 OFF`, `ALL OFF`, `PING` → `OK L3 ON` 등. 밝기는 64/255로 제한. 넣는 법은 `pi/README.md`
+- 파이: `python3 pi_led.py <서버 IP> <key>` — 파이가 서버의 `/ws/led`에 먼저 붙어 기다리고(서버가 파이로 들어올 필요 없음), 끊기면 2→30초 간격으로 다시 붙음. ESP 포트는 한 번 열어 계속 잡음. 서버 없이 시험: `python3 pi_led.py --test 3`
+- 서버(`camweb.py`): `POST /api/led` (form: `key`, `slot` 1~8, `secs`(기본 10, 0이면 끌 때까지), `color` RRGGBB, `on=0`이면 끔, `all_off=1`이면 전부 끔) → `{"ok": true, "reply": "OK L3 ON"}`(ESP의 실제 답). 파이가 안 붙어 있으면 503, 5초 안에 답이 없으면 504
+- `test_led.py`가 가짜 파이·가짜 LED로 셋 다 시험합니다(2026-12-03 실제 파이·ESP로 `/api/led` → `OK L3 ON` 확인, LED 배선 전).
+
 ### 다른 PC로 그대로 옮기기
 GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용자 영상으로 학습한 26(8차), 등록 옷 사진, 녹화, 확인한 학습 장면은 올리지 않으니 USB로 옮깁니다.
 1. 지금 PC의 작업 폴더에서 `pack_local.bat` → `fitmate_local.tar`(models·registered·db_cache·doorcam_web·collect·yolo\raw\data·camweb_key.txt 중 있는 것)
@@ -86,7 +94,10 @@ GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용
 | `pack_local.bat` | GitHub에 없는 이 PC 자료를 `fitmate_local.tar`로 묶음 |
 | `pi_cam.py` | 라즈베리파이 카메라 → `camweb.py`(웹 페이지 대신, 같은 `/ws` 형식), `--door`로 문 열렸을 때만 카메라 켬 |
 | `test_pi_cam.py` | 문 자석 센서 → 카메라 켜기/끄기 판단 시험(파이 없이), `python test_pi_cam.py` |
-| `pi/` | 파이 5 접속(`key_setup.ps1`)·환경(`setup.sh`)·모델 속도 측정(`bench.py`, `bench_pair.py`)·센서 배선, `pi/README.md` |
+| `pi_led.py` | 옷장 LED: 서버 `/ws/led` → 파이 → ESP32(USB 시리얼) |
+| `esp_led/main.py` | ESP32 MicroPython 펌웨어: 칸 1~8 NeoPixel을 한 줄 명령으로 켜고 끔 |
+| `test_led.py` | `/api/led`·`pi_led`·ESP 펌웨어 시험(하드웨어 없이), `python test_led.py` |
+| `pi/` | 파이 5 접속(`key_setup.ps1`)·환경(`setup.sh`)·모델 속도 측정(`bench.py`, `bench_pair.py`)·센서 배선·ESP32 펌웨어 넣기, `pi/README.md` |
 
 ### 조각 전처리와 비교 (자세히)
 1. **조각 모으기** (`live.py` `Events`): 서버가 받는 화면(가로 960)에서 26이 확신도 0.35 이상으로 찾은 "옷" 상자를 프레임마다 이어 한 번의 움직임으로 묶음(0.7 이상인 프레임이 한 번은 있어야 하고 최소 5프레임). 상자 영역을 여백 없이 그대로 자름(배경은 남김). 얼굴을 옷으로 잡은 상자는 포즈 모델로 미리 뺌
