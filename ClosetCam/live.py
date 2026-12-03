@@ -2,6 +2,7 @@
 Any camera whose picture has the closet on its left or right edge and the user on the other, e.g. a laptop's own camera.
   python live.py --add 이름 앞.jpg 뒤.jpg 옆.jpg   register a garment (3 photos)
   python live.py --side right                      run with the laptop camera; the closet is on the right of the picture (q: quit)
+  python live.py --url "http://fitmate-pi.local:8090/stream?key=..."   the Pi's door camera (pi/pi_stream.py), no camweb
   python live.py --state                           what is in the closet, what is out, and since when
   python live.py --resolve U2 이름|미등록            settle an unsure garment"""
 import argparse, json, queue, shutil, struct, sys, threading, time
@@ -223,10 +224,17 @@ def _see(bgr, size, held):
 
 
 class Camera(threading.Thread):
-    """the newest frame only, so that a slow detector never lags behind"""
+    """the newest frame only, so that a slow detector never lags behind. index: a camera number, or a stream address
+    (http://.../stream from pi/pi_stream.py): that one is dialed again when it drops (Wi-Fi), not given up"""
     def __init__(self, index, size=(1280, 720)):
         super().__init__(daemon=True)
-        for i in [index] + [j for j in range(4) if j != index]:
+        self.url = index if isinstance(index, str) else None
+        if self.url:
+            self.cap = cv2.VideoCapture(self.url)
+            if not self.cap.read()[0]:
+                raise SystemExit(f"스트림을 열 수 없습니다: {self.url.split('?')[0]} (파이에서 pi_stream.py가 도는지, 주소·key 확인)")
+            print(f"스트림: {self.url.split('?')[0]}", flush=True)
+        for i in [] if self.url else [index] + [j for j in range(4) if j != index]:
             self.cap = cv2.VideoCapture(i, cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY)
             self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
@@ -236,13 +244,20 @@ class Camera(threading.Thread):
                 break
             self.cap.release()
         else:
-            raise SystemExit("카메라를 열 수 없습니다. 다른 프로그램(줌 등)이 쓰고 있지 않은지, Windows 설정 > 개인 정보 > 카메라가 켜져 있는지 확인하세요.")
+            if not self.url:
+                raise SystemExit("카메라를 열 수 없습니다. 다른 프로그램(줌 등)이 쓰고 있지 않은지, Windows 설정 > 개인 정보 > 카메라가 켜져 있는지 확인하세요.")
         self.now, self.stop = None, False
         self.start()
 
     def run(self):
         while not self.stop:
             ok, f = self.cap.read()
+            if not ok and self.url:  # the Pi's stream dropped: dial it again every 2 s, the run goes on
+                print(f"{time.strftime('%H:%M:%S')} 스트림 끊김, 다시 연결 중", flush=True)
+                self.cap.release()
+                time.sleep(2)
+                self.cap = cv2.VideoCapture(self.url)
+                continue
             if not ok:
                 self.now = ()  # unplugged
                 break
@@ -424,6 +439,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--side", choices=("left", "right"), default="right", help="which side of the picture the closet is on")
     ap.add_argument("--cam", type=int, default=0, help="0 = the laptop's own camera")
+    ap.add_argument("--url", help="the Pi's door camera stream (pi/pi_stream.py prints it) instead of a camera here")
     ap.add_argument("--video", help="a recorded file instead of the camera")
     ap.add_argument("--imgsz", type=int, default=640, help="what the detector looks at; 640 scored best")
     ap.add_argument("--closet", help="also the garments of this closet of the Fitmate server (uploads/)")
@@ -444,7 +460,7 @@ def main():
         for k, s in t.items().items():
             print(f"{'안' if s['inside'] else '밖'}  {s['kind']}  {k}  {s['since'] or ''}  {('후보: ' + ', '.join(s['maybe'])) if s['maybe'] else ''}")
         return
-    run(video(a.video) if a.video else Camera(a.cam).frames(), a.side, a.closet, a.imgsz, not a.no_window, wait=bool(a.video))
+    run(video(a.video) if a.video else Camera(a.url or a.cam).frames(), a.side, a.closet, a.imgsz, not a.no_window, wait=bool(a.video))
 
 
 if __name__ == "__main__":

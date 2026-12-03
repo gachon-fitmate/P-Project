@@ -10,6 +10,7 @@ SERVER=${1:-192.168.0.83}
 pinctrl set 18 ip pu  # pull-up before either reads it (magnet near = 0 = closed)
 trap 'kill 0' EXIT
 venv/bin/python -u pi_cam.py "$SERVER" "$(cat camweb_key.txt)" --cam 2 --door 18 >> logs/pi_cam.log 2>&1 &
-(cd incam && exec ../venv/bin/python -u hanger_pi.py --stdout-only) >> logs/incam.log 2>&1 &
+# each line stamped with this Pi's clock (hanger_pi.py prints none), so pair_log.py can line it up with the door calls
+(cd incam && exec ../venv/bin/python -u hanger_pi.py --stdout-only) 2>&1 | while IFS= read -r l; do printf '%(%T)T %s\n' -1 "$l"; done >> logs/incam.log &
 echo "door camera -> $SERVER, inside camera: logs/incam.log"
 wait
