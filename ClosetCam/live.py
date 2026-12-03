@@ -4,14 +4,22 @@ Any camera whose picture has the closet on its left or right edge and the user o
   python live.py --side right                      run with the laptop camera; the closet is on the right of the picture (q: quit)
   python live.py --state                           what is in the closet, what is out, and since when
   python live.py --resolve U2 이름|미등록            settle an unsure garment"""
-import argparse, json, queue, shutil, struct, sys, threading, time
+import argparse
+import json
+import queue
+import shutil
+import struct
+import sys
+import threading
+import time
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+
 import cv2
-import numpy as np
 import db
 import match
+import numpy as np
 from track import NEW, REGISTERED, UNSURE, Track
 
 ROOT = Path(__file__).resolve().parent

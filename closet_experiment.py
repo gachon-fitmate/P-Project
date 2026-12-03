@@ -1,7 +1,7 @@
 """Interactive, example-based closet vision experiment (OpenCV only)."""
 import argparse
-from pathlib import Path
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np

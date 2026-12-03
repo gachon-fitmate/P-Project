@@ -4,8 +4,10 @@ The same garment twice is two objects: the one that can make the move (inside ->
 another one ("twin"; "odd", because a missed move looks the same. resolve() joins it to the first).
 out/track.jsonl only ever grows; the state is replayed from it, so a wrong call can be corrected afterwards.
 The inside camera (not ours) reads the same file: "start"/"end" are epoch seconds of the same clock, "from"/"to" local time."""
-import json, time
+import json
+import time
 from pathlib import Path
+
 import numpy as np
 
 REGISTERED, NEW, UNSURE = "등록", "미등록", "확인필요"
