@@ -1,7 +1,8 @@
 """more_data.py without models: tracks, filling the frames a garment was lost in, pasting"""
 import random
-import numpy as np
+
 import more_data as M
+import numpy as np
 
 
 def test_more_data():

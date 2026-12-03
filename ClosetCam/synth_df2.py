@@ -1,10 +1,15 @@
 """DeepFashion2 garment cut-outs (datasets/deepfashion2/crops, jpg + mask png) pasted onto the frames of one recording
 where nothing is held (people in the back allowed) -> collect/synth_df2/images, labels. DF2: non-commercial, never published.
   python synth_df2.py <rec folder> [n]"""
-import random, sys
+import random
+import sys
 from pathlib import Path
-import cv2, numpy as np
-import collect, live, more_data
+
+import collect
+import cv2
+import live
+import more_data
+import numpy as np
 
 C = Path(__file__).resolve().parent
 CROPS, OUT = C / "datasets/deepfashion2/crops/train", C / "collect/synth_df2"

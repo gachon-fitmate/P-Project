@@ -4,11 +4,10 @@ Collection keys: SPACE freeze, drag boxes, Z undo, S save, N save negative,
 SPACE retake, Q quit. Use separate capture sessions for train and val.
 """
 import argparse
-from pathlib import Path
 import time
+from pathlib import Path
 
 import cv2
-
 
 ROOT = Path(__file__).resolve().parent
 DATASET = ROOT / "hanger_dataset"

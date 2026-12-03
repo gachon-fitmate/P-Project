@@ -2,21 +2,40 @@
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
 from types import SimpleNamespace
 
 import cv2
-
 from hanger_runtime import (
-    DEFAULT_CROP_HEIGHT, DEFAULT_CROP_WIDTH, DEFAULT_HOOK_CONF, DEFAULT_STATE_SCORE,
-    EMPTY_HANGER, HOME_IDS, HOOK_CONFIRMED, HOOK_WEIGHTS, INITIAL_HOOK, MULTIPLE_HOOKS,
-    NO_HOOK, NO_HOOK_STATE, SLOTS_PATH, STATE_LABELS, STATE_WEIGHTS, UNCLEAR, WITH_CLOTHES,
-    HangerModels, HomeWatcher, add_footer, analyze_slots, fraction, load_model, parse_slots, read_frame,
+    DEFAULT_CROP_HEIGHT,
+    DEFAULT_CROP_WIDTH,
+    DEFAULT_HOOK_CONF,
+    DEFAULT_STATE_SCORE,
+    EMPTY_HANGER,
+    HOME_IDS,
+    HOOK_CONFIRMED,
+    HOOK_WEIGHTS,
+    INITIAL_HOOK,
+    MULTIPLE_HOOKS,
+    NO_HOOK,
+    NO_HOOK_STATE,
+    SLOTS_PATH,
+    STATE_LABELS,
+    STATE_WEIGHTS,
+    UNCLEAR,
+    WITH_CLOTHES,
+    HangerModels,
+    HomeWatcher,
+    add_footer,
+    analyze_slots,
+    fraction,
+    load_model,
+    parse_slots,
+    read_frame,
 )
-
 
 WINDOW = "Hanger homes"
 WAITING_COLOR = (0, 215, 255)

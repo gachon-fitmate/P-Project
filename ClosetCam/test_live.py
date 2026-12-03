@@ -1,6 +1,6 @@
 """direction, gaps, still things (a face, a worn shirt) and crops; no models needed"""
-import numpy as np
 import live
+import numpy as np
 
 F = np.zeros((72, 128, 3), np.uint8)
 NEAR, FAR = (.6, 0, 1, 1), (.05, .5, .5, 1)  # at the closet / low on the user's side
