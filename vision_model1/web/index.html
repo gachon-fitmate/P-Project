@@ -35,6 +35,7 @@
   button:focus-visible { outline: 3px solid var(--chalk); outline-offset: 3px; }
 
   /* 카메라 영상과 안내선. 화면 비율이 달라도 영상이 잘리지 않게 맞춘다 */
+  :root { --bar: 10.5rem; }   /* 세로 화면에서 안내 문구가 차지하는 높이. 실제 높이는 스크립트가 맞춘다 */
   #view { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; }
   #flash { position: fixed; inset: 0; background: var(--chalk); opacity: 0; pointer-events: none; }
   #flash.on { animation: flash .45s ease-out; }
@@ -114,7 +115,9 @@
   @media (orientation: portrait) {
     #home { grid-template: "mark" auto "art" auto "copy" 1fr / 1fr; padding: 2.4rem; align-items: start; }
     .home-art { width: min(70%, 34vh); }
-    #guide-bar { grid-template: "steps reset" auto "say say" auto / 1fr auto; gap: .7rem 1rem; }
+    /* 영상을 안내 문구 아래에 둔다. 문구가 영상을 가리지 않아 안내선을 화면 끝까지 쓸 수 있다 */
+    #view { top: var(--bar); height: calc(100vh - var(--bar)); }
+    #guide-bar { grid-template: "steps reset" auto "say say" auto / 1fr auto; gap: .7rem 1rem; min-height: 10.5rem; }
     #steps { grid-area: steps; } .say { grid-area: say; } #reset { grid-area: reset; }
     .tag { grid-template-columns: 1fr; gap: 1.4rem; max-height: 76vh; }
     #result-photos img { height: 22vh; }
@@ -437,6 +440,12 @@ $('start').addEventListener('click', () => {
 $('next').addEventListener('click', () => command('start'));
 $('reset').addEventListener('click', () => command('reset'));
 $('finish').addEventListener('click', () => command('reset'));
+
+// 안내 문구의 높이가 바뀌면 세로 화면의 영상 위치도 따라 맞춘다
+new ResizeObserver(() => {
+  const height = $('guide-bar').offsetHeight;
+  if (height) document.documentElement.style.setProperty('--bar', height + 'px');
+}).observe($('guide-bar'));
 
 render();
 startCamera();

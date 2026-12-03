@@ -111,7 +111,7 @@ def print_attributes(attrs):
 
 
 def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, use_llm=False,
-        use_db=False, guide=config.GUIDE_BOX, llm_backend=config.LLM_BACKEND):
+        use_db=False, guide=config.GUIDE_BOX, llm_backend=config.LLM_BACKEND, category_by=None):
     """등록을 한 번 이상 진행하고, 마지막 세션을 돌려준다."""
     db_client = None
     if use_db:
@@ -122,6 +122,14 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
         except Exception as e:
             raise SystemExit(f"DB에 연결할 수 없습니다: {e}")
 
+    if use_llm:
+        # 소형 모델을 쓰는 구성이면 미리 올려 둔다. Ollama가 꺼져 있는 것도 여기서 알 수 있다
+        from vision import llm
+        try:
+            llm.warm_up(llm_backend, category_by)
+        except OSError as e:
+            raise SystemExit(f"소형 모델을 불러올 수 없습니다. Ollama가 켜져 있는지 확인하세요: {e}")
+
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
         raise SystemExit(f"카메라(또는 영상)를 열 수 없습니다: {source}")
@@ -130,6 +138,7 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
     session = RegistrationSession(pipeline, guide=guide)
     font = small_font = None
     last_message = None
+    category = None   # 화면에 보여 줄 종류. 분류 모델의 답으로 시작해 LLM을 쓰면 LLM의 답으로 바뀐다
 
     while True:
         ok, frame = cap.read()
@@ -152,37 +161,47 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
             last_message = state.message
         if state.status == "done" and len(session.results) > saved_before:
             summary = "저장된 방향: " + ", ".join(config.KOREAN[v] for v in state.captured)
-            if session.category:
-                summary += f" / 종류: {config.KOREAN[session.category]}"
+            category = session.category
+            if category:
+                summary += f" / 종류: {config.KOREAN[category]}"
             print(summary)
 
             def show_waiting(message):
                 # 응답을 기다리는 몇 초 동안 화면이 멈추므로, 멈춘 이유를 먼저 띄워 둔다
                 waiting = dataclasses.replace(state, message=message)
-                cv2.imshow(WINDOW, draw_overlay(frame, waiting, font, small_font, session.category))
+                cv2.imshow(WINDOW, draw_overlay(frame, waiting, font, small_font, category))
                 cv2.waitKey(1)
 
             if use_llm:
                 show_waiting("속성을 추출하는 중입니다")
-                from vision.llm import extract_attributes
+                from vision.llm import analyze_garment, category_source
                 try:
                     began = time.perf_counter()
-                    attrs = extract_attributes(session.results, backend=llm_backend)
+                    attrs = analyze_garment(session.results, llm_backend, category_by,
+                                            session.apply_views if config.LLM_CHECK_VIEWS else None)
                     model = config.LLM_BACKENDS[llm_backend]["model"]
                     print(f"[llm] {model} / {time.perf_counter() - began:.1f}초")
-                    print_attributes(attrs)
+                    if attrs is None:
+                        print("[llm] 같은 면이 두 번 찍혀 한 면을 다시 찍습니다")
+                    else:
+                        print_attributes(attrs)
+                        print(f"  (종류를 정한 쪽: {category_source(llm_backend, category_by)}"
+                              f" / 분류 모델의 답: {config.KOREAN.get(session.category, '없음')})")
+                        category = attrs["category"]
                 except Exception as e:
                     print(f"[llm] 속성 추출 실패: {e}")
 
-            if use_db:
+            if use_db and session.done:
                 show_waiting("DB에 등록하는 중입니다")
                 try:
-                    row = db.register_garment(session.results, client=db_client)
+                    row = db.register_garment(session.results, client=db_client, category=category)
                     print(f"[db] 등록 완료: {row['name']} (id {row['id']})")
                 except Exception as e:
                     print(f"[db] 등록 실패: {e}")
 
-        cv2.imshow(WINDOW, draw_overlay(frame, state, font, small_font, session.category))
+        if not session.done:
+            category = None
+        cv2.imshow(WINDOW, draw_overlay(frame, state, font, small_font, category))
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
             break
@@ -212,15 +231,18 @@ def main():
     p.add_argument("--llm", action="store_true", help="촬영이 끝나면 LLM으로 속성을 추출한다")
     p.add_argument("--llm-backend", choices=list(config.LLM_BACKENDS), default=None,
                    help="속성 추출에 쓸 LLM. 주면 --llm 도 켜진다 (기본: config.LLM_BACKEND)")
+    p.add_argument("--category", choices=list(config.CATEGORY_SOURCES), default=None,
+                   help="종류(상의/하의/외투)를 정하는 쪽. 속성 추출은 그대로다. 주면 --llm 도 켜진다 "
+                        "(기본: 속성을 추출하는 LLM이 함께 정한다)")
     p.add_argument("--db", action="store_true", help="촬영이 끝나면 팀 DB에 등록한다")
     p.add_argument("--no-guide", action="store_true", help="안내선 없이 화면 전체에서 옷을 찾는다")
     args = p.parse_args()
 
     source = int(args.source) if args.source.isdigit() else args.source
     run(source, args.weights, args.save_raw, args.save_crop,
-        use_llm=args.llm or args.llm_backend is not None, use_db=args.db,
+        use_llm=args.llm or args.llm_backend is not None or args.category is not None, use_db=args.db,
         guide=None if args.no_guide else config.GUIDE_BOX,
-        llm_backend=args.llm_backend or config.LLM_BACKEND)
+        llm_backend=args.llm_backend or config.LLM_BACKEND, category_by=args.category)
 
 
 if __name__ == "__main__":

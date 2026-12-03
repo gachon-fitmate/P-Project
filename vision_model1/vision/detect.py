@@ -146,3 +146,15 @@ def check_ready(detection, image_size, guide=None):
         return False, "옷을 카메라에 더 가까이 대 주세요"
 
     return True, "ok"
+
+
+def pick_ready(detections, image_size, guide=None, how=config.PICK):
+    """후보 가운데 등록할 옷을 고르고 판정까지 한다. (탐지, 통과 여부, 사유)를 돌려준다.
+
+    통과한 후보가 있으면 그중에서 고른다. 화면을 넓게 보면 입고 있는 옷도 후보로 잡히는데,
+    가장 큰 것 하나만 보면 화면 끝에 걸친 그 옷 때문에 들고 있는 옷이 계속 거절된다.
+    통과한 후보가 없으면 가장 큰 후보의 사유를 안내에 쓴다.
+    """
+    passed = [d for d in detections if check_ready(d, image_size, guide)[0]]
+    chosen = pick_target(passed or detections, image_size, how)
+    return (chosen, *check_ready(chosen, image_size, guide))
