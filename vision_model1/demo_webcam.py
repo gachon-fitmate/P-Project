@@ -1,4 +1,4 @@
-"""웹캠으로 옷 등록 흐름을 확인한다.
+"""웹캠으로 옷 등록 흐름을 확인한다. 태블릿 화면으로 쓸 때는 server.py 를 실행한다.
 
     python demo_webcam.py                              # 기본 카메라
     python demo_webcam.py --source 1                   # 다른 카메라
@@ -145,16 +145,7 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
             state = dataclasses.replace(state, message=IDLE_MESSAGE)
 
         if len(session.results) > saved_before:
-            view = session.results[-1].view
-            stamp = time.strftime("%Y%m%d_%H%M%S")
-            if save_raw:
-                out = Path(save_raw) / view
-                out.mkdir(parents=True, exist_ok=True)
-                session.frames[-1].save(out / f"{stamp}.jpg", quality=95)
-            if save_crop:
-                out = Path(save_crop)
-                out.mkdir(parents=True, exist_ok=True)
-                session.results[-1].image.save(out / f"{stamp}_{view}.jpg", quality=95)
+            session.save_latest(save_raw, save_crop)
 
         if state.message != last_message:
             print(f"[{state.status}] {state.message}")

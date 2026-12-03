@@ -8,5 +8,8 @@ openai
 supabase>=2
 python-dotenv
 langfuse
+fastapi
+uvicorn[standard]
+cryptography
 # YOLOE가 텍스트 프롬프트를 임베딩할 때 필요
 clip @ git+https://github.com/ultralytics/CLIP.git
