@@ -1,0 +1,310 @@
+# 옷장 문 카메라 (옷 입출고 추적)
+
+휴대폰·노트북 카메라를 브라우저로 연결해 씁니다(`camweb.py`). 카메라 앞에서 옷을 꺼내거나 넣으면
+**옷을 찾고 → 입고/출고를 정하고 → 등록된 옷인지 판정해 → 시각과 함께 기록**합니다. 옷장 안 위치 감지는 이 프로그램의 범위가 아닙니다.
+
+## 바로 실행 (Windows)
+```powershell
+git lfs install
+git clone -b orbbec_doorcam https://github.com/kdh111000/P-Project.git
+cd P-Project\ClosetCam
+.\run.bat
+```
+- 첫 실행은 `.venv`를 만들고 필요한 것을 설치합니다(약 3 GB, Python 3.10~3.13 필요). 모델 파일(약 820 MB)은 Git LFS로 받습니다.
+- 창에 찍힌 `https://<이 PC 주소>:8000/?key=...`를 카메라를 쓸 기기(같은 와이파이)의 브라우저로 엽니다. 자체 서명 인증서라 처음 한 번 경고가 나오면 "고급 → 계속". key는 `camweb_key.txt`에 있습니다.
+- 페이지에서: 옷 등록(앞·뒤·옆 3장) → 카메라·26 모델 고르기 → 시작. "녹화"(기본 켜짐)는 카메라 원본 동영상(제 해상도·초당 장수, 5초 조각으로 바로 올림)을 `doorcam_web/<시각>/raw.webm`에, 판정에 쓴 화면을 `rec/`에 저장(폰은 원본을 제 방향으로 저장해서 가로로 들면 원본이 옆으로 누움: 조각마다 화면 각도·보이던 크기를 `raw.json`의 `shape`에 남김), "학습용 장면 저장"을 켜면 `/review`에서 확인할 장면을 모읍니다.
+- 예전 방식(이 PC 카메라를 창으로): `.\run.bat live` (옷장이 왼쪽이면 `.\run.bat live left`, 끝내려면 `q`).
+
+### 라즈베리파이 카메라 (`pi_cam.py`)
+웹 페이지 대신 파이 5의 카메라(IMX662, picamera2)가 서버 PC의 `camweb.py`로 화면을 보냅니다. 판정(모델·DB)은 서버가 하고 파이는 찍어 보내기만 합니다(torch 불필요). 보내는 형식은 웹 페이지와 같아서(`SEQ1` 헤더 + JPEG, 긴 변 960) 서버는 그대로입니다.
+1. 서버 PC: 위처럼 `.\run.bat` → 창의 주소에서 `key=` 뒤 값(`camweb_key.txt`)을 적어 둠. 옷 등록은 웹 페이지에서
+2. 파이(Raspberry Pi OS bookworm, 서버와 같은 공유기):
+```bash
+sudo apt install -y python3-picamera2 python3-opencv python3-websockets
+git clone -b orbbec_doorcam https://github.com/kdh111000/P-Project.git   # LFS 모델은 파이에 필요 없음
+cd P-Project/ClosetCam
+rpicam-hello --list-cameras          # IMX662가 보이는지
+python3 pi_cam.py <서버 IP> <key>     # 옷장이 왼쪽이면 --side left, 끝내려면 Ctrl+C
+```
+- 판정이 파이 화면에 한 줄씩 나옵니다(`19:51:21 입고 · 미등록 · U1 · 0.99`). 같은 판정이 서버의 `events.jsonl`·`/api/events`와 팀 DB에도 갑니다.
+- 받은 화면은 서버 `doorcam_web/<시각>/rec/`에 저장(기본 켜짐, 끄려면 `--no-rec`). 카메라 원본 동영상(`raw.webm`)은 이 방식에선 남지 않습니다.
+- USB 카메라: `--cam 0`. 파이 없이 시험: `python pi_cam.py 127.0.0.1 <key> --cam 영상.mp4`(0.1초마다 한 장, 영상 시각으로 보냄).
+- 모델은 서버에서 고름: 기본은 "현재 사용", 다른 것은 `--model 26s_15_all_60ep`처럼 웹 페이지의 이름. 서버 인증서를 확인하려면 서버의 `camweb_cert/cert.pem`을 파이에 복사해 `--cert cert.pem`.
+
+### 다른 PC로 그대로 옮기기
+GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용자 영상으로 학습한 26(8차), 등록 옷 사진, 녹화, 확인한 학습 장면은 올리지 않으니 USB로 옮깁니다.
+1. 지금 PC의 작업 폴더에서 `pack_local.bat` → `fitmate_local.tar`(models·registered·db_cache·doorcam_web·collect·yolo\raw\data·camweb_key.txt 중 있는 것)
+2. 새 PC: 위 "바로 실행"의 clone 후, `ClosetCam` 폴더에 tar를 두고 `tar -xf fitmate_local.tar` → `.\run.bat`
+3. 팀 DB를 쓰면 환경변수 3개(아래 "팀 DB 연결")를 새 PC에도 넣습니다.
+
+`models\held.pt`가 있으면 그것을, 없으면 `match\held.pt`(14차: 옷장 장면으로 미세 학습한 26, 12-03부터 GitHub에도 있음)를 씁니다. `finetune.py final <이름>`으로 만든 판을 쓰려면 `models\held.pt`로 복사합니다.
+
+가상환경의 파이썬으로 직접 실행할 수도 있습니다.
+```powershell
+.venv\Scripts\python live.py --add 이름 앞.jpg 뒤.jpg 옆.jpg
+.venv\Scripts\python live.py --side right
+.venv\Scripts\python live.py --video 영상.mp4 --no-window
+.venv\Scripts\python live.py --state
+.venv\Scripts\python live.py --resolve U2 이름
+```
+| 명령 | 하는 일 |
+|---|---|
+| `--add` | 옷 1벌 등록. 사진은 앞·뒤·옆 **3장** |
+| `--side` | 카메라로 실행. `--cam 1`은 다른 카메라 |
+| `--video` | 녹화본으로 실행 |
+| `--state` | 옷장 안/밖과 마지막 시각 |
+| `--resolve` | `확인필요`로 남은 옷을 사람이 정함(`미등록`도 가능) |
+
+결과는 `doorcam/track.jsonl`(기록)과 `doorcam/track/*.jpg`(판정에 쓴 조각)에 저장됩니다. 사용자 사진·기록 폴더는 `.gitignore`에 있어 올라가지 않습니다.
+
+## 동작
+```
+카메라 10장/초 → 26(YOLO26 s): 손에 든 옷 상자 → 포즈: 얼굴 상자 제거 → 상자를 이어 방향 판정(입고/출고)
+   → 잘 보이는 조각 최대 5장 → 옷인지 확인 → 등록 사진과 비교 → 이진 분류기 p(등록)
+   → (애매하면 그 옷이 문 앞에서 확실히 판정됐을 때의 모습과도 비교)
+   → 등록 / 미등록(U번호) / 확인필요(|p-0.5| < 0.075, 사용자에게 물음)
+   → 상태·시각 기록
+```
+| 파일 | 역할 |
+|---|---|
+| `live.py` | 카메라·화면·입출고 판정, 실행 명령 |
+| `match.py` | 조각과 등록 사진 비교(fashionSigLIP-B + DINOv2-L + 색) → 이진 분류 |
+| `track.py` | 옷별 안/밖 상태와 시각. 똑같은 옷 두 벌은 두 개의 객체로 관리 |
+| `test_live.py` | 방향 판정 자체 시험(모델 없이 돌아감), `python test_live.py`·`python track.py` |
+| `match/held.pt` | 26: 손에 든 옷·팔·옷걸이를 찾음(YOLO26 s) |
+| `match/pose.pt` | 포즈: 공식 YOLO26 n pose. 얼굴을 옷으로 잘못 잡은 상자를 버리는 데만 씀 |
+| `match/match_*.pt`, `match/decider.npz` | 비교 모델과 이진 분류기 |
+| `db.py` | 팀 DB(Supabase `clothes`)와 주고받기. 꺼져 있으면 아무것도 안 함 |
+| `test_db.py` | 가짜 Supabase 서버로 `db.py` 시험, `python test_db.py` |
+| `test_events.py` | 판정 로그와 `/api/events`·`/api/crop` 시험 |
+| `camweb.py`, `camweb.html` | 브라우저 카메라 페이지(https, key 필요). 등록·모델 선택·녹화·실시간 판정. `/video?key=...`: 녹화 영상 올려 판정(2GB까지) |
+| `collect.py`, `camweb_review.html` | "학습용 장면 저장" 장면 → `/review`에서 사람이 맞음/옷 아님/버림 → `collect/approved` |
+| `more_data.py` | 녹화에서 학습 장면 만들기(`label`), 빈 옷걸이 녹화에 ATR 옷 합성(`synth`, `yolo/raw/data` 필요) |
+| `synth_df2.py` | 빈 장면에 DeepFashion2 옷 합성(`datasets/deepfashion2/crops` 필요, 비상업·배포 금지) |
+| `finetune.py` | 확인한 장면으로 26 미세 학습(`test` / `final <이름>`), CPU. `collect/synth_base` 필요 |
+| `pack_local.bat` | GitHub에 없는 이 PC 자료를 `fitmate_local.tar`로 묶음 |
+| `pi_cam.py` | 라즈베리파이 카메라 → `camweb.py`(웹 페이지 대신, 같은 `/ws` 형식) |
+
+### 조각 전처리와 비교 (자세히)
+1. **조각 모으기** (`live.py` `Events`): 서버가 받는 화면(가로 960)에서 26이 확신도 0.35 이상으로 찾은 "옷" 상자를 프레임마다 이어 한 번의 움직임으로 묶음(0.7 이상인 프레임이 한 번은 있어야 하고 최소 5프레임). 상자 영역을 여백 없이 그대로 자름(배경은 남김). 얼굴을 옷으로 잡은 상자는 포즈 모델로 미리 뺌
+2. **조각 고르기** (`best`): 움직임을 시간순 5구간으로 나눠 구간마다 "확신도 × 상자 크기"가 가장 큰 조각 1장씩, 최대 5장
+3. **모델 입력** (`match.square`, `embed`): 긴 변을 224에 맞추고 흰색으로 채워 224×224, BGR→RGB, 모델별 정규화(SigLIP 0.5/0.5, DINO ImageNet). 특징: fashionSigLIP-B(768), DINOv2-L(1024), 색 히스토그램(HSV, 흰 배경 제외)
+4. **옷인지 확인** (`is_garment`): 조각마다 옷 / 얼굴·팔·몸 분류. 절반 넘게 옷이 아니면 버리고 `옷 아님`으로 기록, 아니면 옷으로 본 조각만 씀
+5. **등록 옷 쪽**: 등록 사진을 rembg(u2net)로 배경 제거 → 같은 방법으로 특징을 뽑아 `doorcam/emb`에 저장(사진이 바뀔 때만 다시). 옷마다 앞·뒤·옆 3장(DB 옷은 앞 1장뿐이라 같은 사진 3번)
+6. **비교** (`match.decide`): 모델마다 조각×등록 사진 코사인 유사도(옷마다 3장 중 최고, 조각 5장 평균) → 기준 옷 50벌 대비 z점수(등록 옷이 적으면 관계없는 옷으로 50벌을 채움) → SigLIP 1 : DINO 1 : 색 0.3으로 합쳐 가장 닮은 옷 → 이진 분류기가 그 옷이 정말 등록된 옷일 확률 p
+7. **판정**: p ≥ 0.5+m 등록, ≤ 0.5−m 미등록, 사이는 확인필요(m = 0.075). 사진만으로 애매하면 "문 앞 모습"까지 넣어 한 번 더(로그 `compare`의 두 줄), 그래도 확인필요면 사용자(또는 내부 카메라 짝짓기)가 정함
+
+**조각도 배경을 지우면?** (11-29 시험, 문 앞 영상 조각 560번, 등록 사진 = 배경 제거, m = 0.15, 문 앞 모습 포함)
+
+| 조각 | 등록 옷 맞음 | 미등록 옷 맞음 | 확실히 틀림(다른 옷·놓침·미등록을 등록으로) |
+|---|---|---|---|
+| **원본(지금)** | **231/240** | **278/320** | **10** |
+| 배경 제거 | 228/240 | 255/320 | 24 |
+
+배경을 지운 조각은 미등록 옷을 등록 옷으로 잘못 판정하는 일이 8 → 20건으로 늘어서 원본을 유지합니다. 웹 페이지 설정의 "조각 배경도 지우고 비교 (시험)"을 켜면 그 세션만 배경을 지우고 비교하며, 판정 로그의 `cut`에 남습니다(판정이 몇 초 느려짐). 손에 든 흐릿한 작은 조각은 rembg가 옷 일부를 지우거나 손·팔을 남겨서, 서로 다른 옷도 "흰 배경 위의 비슷한 모양"으로 닮아 보이는 것으로 봅니다. 다만 이 시험의 등록 사진은 영상에서 자른 조각(배경 제거)이라, DB의 제품 사진과 옷걸이 시점 영상으로는 다시 재야 합니다.
+
+**등록 사진 배경을 YOLOE 분할 마스크로 지우면?** (등록 파트 `hj_vision_model1`과 같은 방식: YOLOE-11s-seg에 옷 종류 9개를 글자로 지정, 확신도 0.05, 가장 큰 옷의 마스크 밖을 흰색으로. 같은 560번 시험)
+
+| 등록 사진 | 조각 | 등록 옷 맞음 | 미등록 옷 맞음 | 확인필요 | 확실히 틀림 |
+|---|---|---|---|---|---|
+| rembg | 원본 | 231/240 | 278/320 | 41 | 10 |
+| rembg | rembg | 228/240 | 255/320 | 53 | 24 |
+| rembg | YOLOE 마스크 | 219/240 | 251/320 | 64 | 26 |
+| YOLOE 마스크 | YOLOE 마스크 | 229/240 | 246/320 | 71 | 14 |
+| **YOLOE 마스크** | **원본** | **235/240** | **279/320** | **43** | **3** |
+
+등록 사진에만 YOLOE 마스크를 쓰고 조각은 원본으로 둘 때 가장 좋았습니다(문 앞 모습 없이 사진만: 확실히 틀림 23 → 7). 웹 페이지 설정 "등록 사진 배경 지우기"에서 세션마다 고르며(기본 rembg), 로그의 `reg_bg`에 남습니다. 특징은 방식별로 따로 저장합니다(`doorcam/emb`, `doorcam/emb_seg`).
+- `match/yoloe-11s-seg.pt`(Ultralytics, 28 MB)와 `match/yoloe_text_pe.pt`(옷 종류 9개의 글자 임베딩을 한 번 계산해 둔 것)만 있으면 되고, 600 MB짜리 글자 모델은 필요 없습니다.
+- 지금 DB의 제품 사진(흰 배경)에서는 두 방식 결과가 거의 같습니다. 사람이나 배경이 함께 찍힌 실제 등록 사진에서 차이가 납니다.
+
+
+### 판정 로그 (다른 파트 연결)
+카메라가 내린 결과는 모두 넘어갑니다(key 필요). 입출고 판정(26 → 분류 모델의 등록 사진 비교)은 모든 세션 것이 `events.jsonl`(한 줄 = 판정 1건)에, 26이 매 프레임 찾은 상자는 세션마다 `doorcam_web/<세션>/dets.jsonl`에 쌓입니다.
+```
+GET https://<이 PC 주소>:8000/api/events?key=...&since=<마지막으로 받은 time>&limit=500   → {"events": [...]} 오래된 것부터
+GET https://<이 PC 주소>:8000/api/crop?key=...&path=<event의 crop>                         → 판정에 쓴 조각 사진(jpg)
+GET https://<이 PC 주소>:8000/api/detections?key=...&since=<마지막 time>&session=<생략: 최신>  → {"session", "detections": [...]} 매 프레임 상자
+```
+`since`에 마지막으로 받은 `time`을 넣고 몇 초마다 부르면 새 판정만 옵니다.
+
+| 칸 | 뜻 |
+|---|---|
+| `time`, `start` | 입출고가 끝난/시작한 시각 (ISO, 시간대 포함) |
+| `session`, `model` | camweb 세션 폴더, 쓴 26 |
+| `action` | `in` 입고 / `out` 출고 |
+| `result` | `등록` / `미등록` / `확인필요` / `옷 아님`(옷이 아니라서 버린 것) |
+| `garment` | 등록 옷 이름, 미등록·확인필요면 `U번호` |
+| `db_id` | 팀 DB `clothes.id` (DB에서 받은 옷일 때만) |
+| `p` | 등록된 옷일 확률 |
+| `candidates` | 확인필요일 때 후보 옷(가까운 순) |
+| `twin` | 똑같이 생긴 다른 옷이 있을 때 그 옷 |
+| `compare` | 분류 모델의 비교 단계별 결과: `against`(`photos` 등록 사진만 / `photos+door` 문 앞 모습 포함), `best`(확실할 때 고른 옷, 아니면 null), `p`, `alike`(가장 닮은 3벌), `db_ids`(그 3벌의 `clothes.id`) |
+| `garment_frames` | `옷 아님`일 때만: 조각 중 옷으로 본 장수(예: `2/5`) |
+| `crop` | 판정에 쓴 조각 사진 경로(`/api/crop`) |
+| `cut` | 조각 배경을 지우고 비교했는지(웹 설정) |
+| `reg_bg` | 등록 사진 배경을 지운 방식: `rembg` / `seg`(YOLOE 마스크) (웹 설정) |
+| `camera`, `start_seq`, `end_seq` | 어느 카메라(`door`)의 몇 번 프레임에서 시작해 몇 번에서 끝났는지. 번호는 보내는 쪽(지금 웹 페이지, 실제로는 라즈베리파이)이 매김 |
+| `gap` | 동작 사이에 오는 길에 빠진 프레임이 있었는지(있으면 그 판정은 덜 믿을 만함) |
+
+```json
+{"time": "2026-11-29T15:02:11.420+09:00", "start": "2026-11-29T15:02:09.900+09:00", "session": "20261129-150130-112233", "model": "held",
+ "action": "out", "result": "등록", "garment": "top-03", "db_id": "3ad4…", "p": 0.91, "candidates": [], "twin": null,
+ "crop": "doorcam_web/20261129-150130-112233/track/20261129-150211-420.jpg"}
+```
+받는 쪽 예시(Python, `pip install requests`). 3초마다 새 판정만 받아 출력합니다. key는 이 PC의 `camweb_key.txt`(서버 창에 찍히는 주소의 `key=` 뒤)입니다.
+```python
+import time, requests, urllib3
+urllib3.disable_warnings()                      # 자체 서명 인증서라 확인을 끔
+URL, KEY = "https://<이 PC 주소>:8000", "<camweb key>"
+since = ""
+while True:
+    r = requests.get(f"{URL}/api/events", params={"key": KEY, "since": since}, verify=False, timeout=10)
+    for e in r.json()["events"]:
+        print(e["time"], e["action"], e["result"], e["garment"], e["db_id"])
+        # 조각 사진: requests.get(f"{URL}/api/crop", params={"key": KEY, "path": e["crop"]}, verify=False).content  (jpg)
+        since = e["time"]
+    time.sleep(3)
+```
+JavaScript(Node 18+): `NODE_TLS_REJECT_UNAUTHORIZED=0`으로 실행하고 `const {events} = await (await fetch(`${URL}/api/events?key=${KEY}&since=${since}`)).json()`.
+
+`dets.jsonl` 한 줄 = 프레임 1장: `{"seq": 프레임 번호, "camera", "time", "frame": 유닉스 시각(녹화 rec/<시각>.jpg와 같음), "lost": 바로 앞에서 빠진 장수(있을 때만), "boxes": [["옷"|"팔"|"옷걸이", 확신도, x1, y1, x2, y2(화면 비율 0~1)], ...]}`. 얼굴을 옷으로 잡은 상자는 빠진 뒤입니다.
+- 사람이 나중에 고친 판정(`--resolve`)은 아직 들어가지 않습니다.
+- 시험: `python test_events.py`
+
+### 프레임 순서 (seq)
+실제 구성은 카메라 2대(문·내부) → 라즈베리파이 5 → 서버이고, 순서는 파이가 매깁니다. 웹 페이지도 같은 형식으로 보내서 시험합니다.
+- 프레임 1장 = `SEQ1`(4바이트) + 프레임 번호(uint32, little endian) + 찍은 시각(float64, ms, 유닉스) + JPEG. 머리가 없으면(예전 페이지) 서버가 받은 순서로 번호를 매김 (`live.unpack`)
+- 시각: 보낸 쪽의 찍은 시각 간격을 그대로 쓰고, 첫 프레임에서 이 PC 시계와의 차이만큼 옮김(휴대폰 시계가 몇 초 틀려도 순서·간격 유지, `live.Clock`)
+- 번호가 건너뛰면 `dets.jsonl`에 `lost`, 그 사이에 걸친 판정은 `gap: true`
+- 짝짓기 서버(내부 카메라와 맞추기)는 `start_seq`·`end_seq` 순으로 줄을 세움
+
+### 문 앞 모습 함께 비교
+등록 사진(배경 제거)과 손에 든 옷 조각은 많이 달라 보입니다. 그래서 등록된 옷이 문 앞에서 한 번 **확실히** 판정되면 그때 조각을 그 옷의 "문 앞 모습"으로 두고, 사진만으로 애매할 때 함께 비교합니다(`track.py`의 `DOOR`).
+문 앞 영상 시험(등록 사진 = 배경 제거한 조각, 560번): 등록된 옷 맞음 211/240 → **235/240**, 미등록 옷 맞음 302/320 → 295/320.
+
+_확인필요를 로컬 Qwen3-VL에 묻던 단계는 12-01 팀 결정으로 뺐습니다(이전 시험: 확인필요 14건 중 10~12건 맞음, 한 건 약 20초)._
+
+### 팀 DB 연결 (Supabase)
+환경변수 3개(`SUPABASE_URL`, `SUPABASE_KEY` 서버용 키, `FITMATE_USER_ID`)를 넣고 실행하면 켜집니다. 키는 파일에 적지 않습니다. 하나라도 없으면 지금처럼 이 PC 안에서만 동작합니다.
+- 시작할 때: 사용자의 `clothes` 줄과 사진을 `db_cache/`로 받아 등록된 옷으로 씀. 연결이 안 되면 마지막에 받은 목록을 씀
+- 입출고 때: DB에 있는 옷이면 `is_available`(참 = 등록된 옷이 실제로 옷장 안에 있음, 팀 확인), `location_verified_at`을 고침
+- 시작할 때 DB 옷의 안/밖은 `is_available` 그대로(기본 false = 밖). 그래서 처음 넣는 옷은 그 옷으로 입고 판정되고 true가 됨. 이 PC에서 `--add`로 등록한 옷은 전처럼 옷장 안에서 시작
+- 표에 칸이 없는 것(방향, 시작 시각, 판정 확률, 조각 사진)은 `db_local.jsonl`에 남음. 같은 이름의 칸이 생기면 그때부터 DB로 감
+- DB는 옷 하나에 사진 1장(앞)이라 뒤·옆 사진은 `db_cache/<id>/back.jpg`, `side.jpg`로 이 PC에 둠
+- 미등록·확인필요 옷은 DB에 줄이 없어 `track.jsonl`에만 남음(U번호별 입고·출고·안/밖·시각). DB에 "사용 가능"으로 넣지 않음: 등록 사진·분석이 없어 추천에 쓸 수 없음. `storage_location`(옷장 안 위치)은 건드리지 않음
+- 예정: 미등록 옷이 입고되면 화면에 "등록 안 된 옷이 들어갔어요" 알림 → 사용자가 사진 3장으로 등록하도록 안내
+
+**학습 자료(26)**: 합성 장면 6,000장(ATR·LVIS 공개 자료) + 사람이 옷을 들고 있는 실제 장면 8,576장(Action Genome·Charades). 시험 영상의 사람·옷 장면은 학습에 넣지 않았습니다(합성 배경에 같은 옷장의 사람 없는 사진 3장만 씀).
+
+## 측정한 정확도
+45초 영상 1개(옷 5벌, 이동 7번, 손으로 표시한 장면 130장 + 빈 장면 81장), 입력 크기 640.
+
+| 항목 | 결과 |
+|---|---|
+| 든 옷 찾기(IoU 0.5, 신뢰도 0.25) | 85 % |
+| 빈 장면에서 잘못 찾음 | 17 % |
+| 입출고 판정 | 7/7, 거짓 0 |
+| 등록/미등록 판정(옷 4벌 등록, 등록 사진은 같은 영상의 다른 이동 장면) | 7/7, 두 조합 모두 |
+| 처리 시간 | 장면당 약 0.17초(데스크톱 CPU). 10장/초보다 느리면 가장 최근 장면만 봄 |
+
+**한계**
+- 영상 1개, 사람 1명, 옷장 1개이고 **방향 판정 기준값은 이 영상으로 맞췄습니다.** 다른 날·다른 옷장에서 같은 성적이 나온다고 볼 수 없습니다.
+- 등록 사진은 실제 휴대폰 사진이 아니라 같은 영상의 장면으로 시험했습니다.
+- 등록된 옷이 하나도 없으면 미등록 옷끼리의 구분에서 1건이 `확인필요`가 됐습니다.
+- **노트북 내장 카메라로는 아직 시험하지 못했습니다**(녹화본으로만 시험). 개발 PC에 카메라가 없습니다.
+
+## 26 학습 기록
+`match/held.pt`는 6차입니다. 위와 같은 영상·조건(640, 신뢰도 0.25)에서 잰 값입니다.
+
+| 차수 | 바뀐 점 | 찾기 | 빈 장면 오탐 | 입출고 |
+|---|---|---|---|---|
+| 2차 | 합성 10,000장, 옷걸이(LVIS)·Charades 옷 조각 추가 | 65 %* | 44 %* | - |
+| 3차 | 아무것도 안 든 사람, 입은 옷, 가까운 옷 추가 | 73 %* | 47 %* | - |
+| 4차 | 3차 이어서 학습 | 75 % | 30 % | - |
+| 5차 | 색 블록·줄무늬 옷, 더 긴 학습 | 84 % | 12 % | 7/7 (등록 판정 1건 틀림) |
+| **6차** | 합성 6,000장 + 옷을 든 실제 장면 8,576장 | **85 %** | **17 %** | **7/7, 등록 판정 모두 맞음** |
+| 7차 s | 6차에서 이어서 새 합성 장면으로 학습 | 85 % | 22 % | 5/7 |
+| 7차 m | 큰 모델 새로 학습 | 75 % | 40 % | - |
+
+\* 960 기준(초기 판은 960으로만 쟀음). 모두 YOLO26 s, 7차 m만 YOLO26 m.
+
+- 합성 장면을 더 넣는 것만으로는 85 %에서 오르지 않았고(7차), 큰 모델(m)도 나아지지 않았습니다.
+- 시험 영상의 옷으로 미세 학습하면 처음 보는 옷 기준 찾기가 92~93 %로 오르지만(한 벌씩 빼고 학습한 뒤 그 옷으로 시험) 오탐은 27~28 %로 그대로이고, 입출고는 오히려 5/7(7차 기반)이 됐습니다. 사용자 영상이 들어가 있어 이 판은 올리지 않습니다.
+- 다음(8차): 실제 옷장 앞에 고정한 카메라로 장면을 모아 사람이 확인한 것(특히 옷이 아닌 것을 옷으로 잡은 장면)으로 6차를 미세 학습하고, 학습에 쓰지 않은 영상의 **입출고 단위 정답률**로 고릅니다. 목표는 입출고 40건 이상에서 95 %.
+
+## 사용 조건
+**비상업·연구용.** 학습에 쓴 공개 자료(DeepFashion-MultiModal, Charades 등)가 비상업 조건이고, YOLO26(Ultralytics)은 AGPL-3.0입니다. 학습 자료의 사진은 저장소에 없습니다.
+
+---
+
+# 이전 방식: Orbbec Astra 녹화 + Qwen3-VL 판정
+아래는 `doorcam.py`·`detect.py`를 쓰는 이전 방식입니다. 위 프로그램과 따로 동작합니다.
+
+옷장 위에 단 Orbbec Astra(깊이 카메라)가 문이 열린 동안 사용자를 녹화하고,
+백엔드가 녹화본에서 옷을 찾아 어떤 옷을 꺼냈는지·넣었는지 기록합니다.
+
+| 파일 | 역할 |
+|---|---|
+| `doorcam.py` | 카메라 녹화(문 열림 감지, 깊이로 사람 감지, 녹화) + 백엔드 판정(`--worker`) |
+| `detect.py` | 옷 찾기: OWLv2(글자로 탐지) → SAM(픽셀 분할) → 깊이로 사용자와 함께 있는 옷만 남김 |
+| `test_doorcam.py` | 가짜 프레임으로 세션 분리·녹화·판정 로직 테스트 |
+| `astra_capabilities.md` | Astra Mini가 실제로 지원하는 해상도·속성 목록 (온도·레이저 직접 제어는 미지원) |
+
+## 동작
+1. **카메라**: 컬러 밝기로 문 열림 판단(닫힌 문은 빛을 막음). 깊이 레이저는 문이 열린 동안만 켬(Astra 발열 대책). 10초 넘게 어두우면 컬러 카메라도 끄고 1초마다 한 장만 찍어 밝기 확인, 밝아지면 약 2초 안에 다시 켜짐.
+2. **녹화**: 문이 열린 동안 `doorcam/<시각>/colour/*.jpg`(품질 80), `depth/*.png`(16-bit mm)를 10 fps로 저장. 원본 장면은 3일 보관 후 삭제, 전체 5 GB를 넘으면 오래된 것부터 삭제(판정에 쓴 장면·결과는 문 열림 1회당 약 1 MB로 계속 보관).
+3. **판정**(`--worker`): 사람이 잡힌 처음·마지막 10장 중 가장 선명한 장면 → `detect.find`로 옷 조각 추출 →
+   조각마다 Qwen3-VL이 등록된 옷 중 몇 번인지 판별(FashionCLIP으로 후보 5벌) → 꺼냄 = 닫을 때만 있는 옷, 넣음 = 열 때만 있는 옷.
+   후보는 상태로 제한: 닫을 때 장면은 옷장 안에 있는 옷만, 열 때 장면은 밖에 나가 있는 옷만 비교.
+
+![구성도](orbbec_pipeline.png)
+
+## 실행
+```bash
+python doorcam.py --closet <옷장코드> --show   # 카메라(실시간 창: b = 빈 장면 기억, q = 종료)
+python doorcam.py --worker                     # 백엔드 판정
+python doorcam.py --stop                       # 카메라 정상 종료(레이저 끔). 강제 종료하면 레이저가 켜진 채 남을 수 있음
+python test_doorcam.py
+```
+
+## 준비물
+- Astra (USB 2BC5:0404) + Orbbec OpenNI2 SDK 폴더(`OPENNI2_DIR`, 기본 `~/Downloads/Orbbec/OpenNI2/sdk/libs`), `pip install openni`
+- `transformers`, `torch`, `torchvision`, `opencv-python`, `pillow` (모델: `google/owlv2-base-patch16-ensemble`, `facebook/sam-vit-base`)
+- 판정 단계는 Fitmate 옷장 서버 모듈(`web.py`, `extract.py`, `retrieve.py`)과 로컬 Qwen3-VL 서버(아래)를 씁니다. 옷장 서버 모듈은 이 브랜치에 포함돼 있지 않습니다.
+
+## 로컬 Qwen3-VL 서버 (llama.cpp)
+모델 파일(5.8 GB)은 GitHub 파일 크기 제한(100 MB)을 넘어서 저장소에 넣지 않습니다. 각자 받아서 띄웁니다.
+
+| 항목 | 값 |
+|---|---|
+| 모델 | [`Qwen/Qwen3-VL-8B-Instruct-GGUF`](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) 의 `Qwen3VL-8B-Instruct-Q4_K_M.gguf` (5.0 GB) |
+| 비전 인코더 | 같은 저장소의 `mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf` (0.75 GB) |
+| 서버 | [llama.cpp 릴리스](https://github.com/ggml-org/llama.cpp/releases) Windows x64 빌드. 우리는 b12176 Vulkan 빌드 사용 (AMD RX 580). NVIDIA는 CUDA 빌드 |
+
+**1. 모델 받기**
+```bash
+pip install -U huggingface_hub
+hf download Qwen/Qwen3-VL-8B-Instruct-GGUF Qwen3VL-8B-Instruct-Q4_K_M.gguf mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf --local-dir models
+```
+
+**2. 서버 실행** (llama.cpp 압축을 푼 폴더에서)
+```bash
+llama-server -m models/Qwen3VL-8B-Instruct-Q4_K_M.gguf --mmproj models/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf -ngl 99 -c 4096 -np 1 --host 127.0.0.1 --port 8090
+```
+
+**3. 확인**
+```bash
+curl http://127.0.0.1:8090/health
+```
+`{"status":"ok"}`가 나오면 준비 완료. 코드는 OpenAI 호환 주소 `http://127.0.0.1:8090/v1/chat/completions`로 요청합니다.
+
+**주의**
+- `-c 4096` 유지: GPU 메모리 8 GB(RX 580)에서 `-c 8192`로 올렸더니 답이 `GGGG...`로만 나왔습니다.
+- 4096에서도 오래 켜 두면 가끔 같은 `GGGG...` 상태가 됩니다. 이때는 서버를 재시작하면 됩니다. 코드는 이 답을 서버 고장으로 보고 해당 기록을 오류로 남겨 나중에 다시 판정합니다.
+- `-ngl 99` = 모든 층을 GPU에 올림. GPU 메모리가 부족하면 숫자를 줄이세요(일부는 CPU에서 돌아 느려짐).
+- 한 번에 사진 약 20장까지(문맥 4096 토큰)라 판정은 조각마다 따로 묻습니다.
+
+## 확인된 것 / 한계
+- 저장 사진 기준 비교: SegFormer는 손에 든 옷을 티셔츠와 합침, Grounding DINO는 흔들린 든 옷을 놓침, OWLv2+SAM이 둘 다 잡음.
+- 등록 사진 합성 4건(든 바지 무시, 갈색 재킷 꺼냄, 군복 꺼냄, 갈색 재킷 넣음) 모두 정답. 실제 옷장 장착 상태 검증은 아직.
+- CPU 기준 기록당 1분 안팎. 기준값(`DARK`, `CLOSER_MM`, `MIN_SCORE` 등)은 장착 후 조정 필요.

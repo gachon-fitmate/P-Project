@@ -1,5 +1,5 @@
 # P-Project
-수정될 가능성 다분
+# 수정될 가능성 다분
 
 # 최초 한 번: uv.lock 생성
 # uv lock
@@ -42,3 +42,5 @@
 ├── .gitignore
 ├── requirements.txt
 └── README.md
+
+- [ClosetCam](ClosetCam/): 옷장 카메라(옷 입출고 추적). 실행 방법은 `ClosetCam/README.md`
