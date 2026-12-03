@@ -46,7 +46,7 @@ GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용
 2. 새 PC: 위 "바로 실행"의 clone 후, `ClosetCam` 폴더에 tar를 두고 `tar -xf fitmate_local.tar` → `.\run.bat`
 3. 팀 DB를 쓰면 환경변수 3개(아래 "팀 DB 연결")를 새 PC에도 넣습니다.
 
-`models\held.pt`가 있으면 그것을, 없으면 `match\held.pt`(14차: 옷장 장면으로 미세 학습한 26, 12-03부터 GitHub에도 있음)를 씁니다. `finetune.py final <이름>`으로 만든 판을 쓰려면 `models\held.pt`로 복사합니다.
+`models\held.pt`가 있으면 그것을, 없으면 `match\held.pt`(16차: 옷장 장면 + IMX662 화면으로 미세 학습한 26, 12-04 교체)를 씁니다. `finetune.py final <이름>`으로 만든 판을 쓰려면 `models\held.pt`로 복사합니다.
 
 가상환경의 파이썬으로 직접 실행할 수도 있습니다.
 ```powershell
