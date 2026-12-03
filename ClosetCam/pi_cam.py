@@ -96,45 +96,56 @@ async def run(a):
     else:
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # what "advanced -> proceed" does in the browser
     base = f"{a.server}:{a.port}"
-    model = a.model
-    if not model:  # the first one the page offers: the model in use
-        with urllib.request.urlopen(f"https://{base}/api/models?key={urllib.parse.quote(a.key)}", context=ctx, timeout=10) as r:
-            model = json.load(r)["models"][0]["name"]
-    q = urllib.parse.urlencode({"key": a.key, "model": model, "side": a.side, "size": 640, "rec": 0 if a.no_rec else 1})
     door = Door(magnet(a.door), tail=a.tail) if a.door is not None else None
     grab = close = None
-    n, said, on = 0, set(), None
-    print(f"모델: {model}  옷장 쪽: {a.side}  녹화: {'끔' if a.no_rec else '켬'}"
-          + (f"  문 센서: GPIO{a.door}" if door else ""), flush=True)
-    # one server session for the whole run: while the door is shut the camera is off and nothing is sent, the frame
-    # numbers just go on when it opens again (no gap counted), and the server's clock sees the pause as a pause
-    async with websockets.connect(f"wss://{base}/ws?{q}", ssl=ctx, max_size=None) as ws:
-        while True:
-            want = door is None or door(time.time())
-            if want != on and door:
-                print(f"{time.strftime('%H:%M:%S')} 문 {'열림: 카메라 켬' if want else '닫힘: 카메라 끔'}", flush=True)
-            on = want
-            if not want:
-                if close:
-                    close()
-                    grab = close = None
-                await asyncio.sleep(.02)  # keeps the connection's pings answered while waiting
-                continue
-            if grab is None:
-                grab, close = camera(a.cam)
-            bgr, taken = grab()
-            n += 1
-            await ws.send(packet(n, taken, bgr))
-            while "folder" in (m := json.loads(await ws.recv())):  # sent once: the server's folder for this session
-                print(f"서버 기록 폴더: doorcam_web/{m['folder']}", flush=True)
-            if "error" in m:
-                raise SystemExit("멈춤: " + m["error"])
-            for line in reversed(m["moves"]):  # the last 6 calls, newest first: print each once
-                if line not in said:
-                    said.add(line)
-                    print(line, flush=True)
-            if n % 50 == 1:
-                print(f"#{n} {m['head']}  {m['ms']} ms", flush=True)
+    n, said, on, wait = 0, set(), None, 2
+    while True:  # Wi-Fi drops, the server restarts: dial again (2 s, then longer up to 30 s) and go on
+        try:
+            model = a.model
+            if not model:  # the first one the page offers: the model in use
+                with urllib.request.urlopen(f"https://{base}/api/models?key={urllib.parse.quote(a.key)}", context=ctx, timeout=10) as r:
+                    model = json.load(r)["models"][0]["name"]
+            q = urllib.parse.urlencode({"key": a.key, "model": model, "side": a.side, "size": 640, "rec": 0 if a.no_rec else 1})
+            print(f"모델: {model}  옷장 쪽: {a.side}  녹화: {'끔' if a.no_rec else '켬'}"
+                  + (f"  문 센서: GPIO{a.door}" if door else ""), flush=True)
+            # one server session per connection: while the door is shut the camera is off and nothing is sent, the frame
+            # numbers just go on when it opens again (no gap counted), and the server's clock sees the pause as a pause.
+            # A new connection is a new server session (its own folder; garments seen before it are not carried over)
+            async with websockets.connect(f"wss://{base}/ws?{q}", ssl=ctx, max_size=None) as ws:
+                wait, first = 2, True
+                while True:
+                    want = door is None or door(time.time())
+                    if want != on and door:
+                        print(f"{time.strftime('%H:%M:%S')} 문 {'열림: 카메라 켬' if want else '닫힘: 카메라 끔'}", flush=True)
+                    on = want
+                    if not want:
+                        if close:
+                            close()
+                            grab = close = None
+                        await asyncio.sleep(.02)  # keeps the connection's pings answered while waiting
+                        continue
+                    if grab is None:
+                        grab, close = camera(a.cam)
+                    bgr, taken = grab()
+                    n += 1
+                    await ws.send(packet(n, taken, bgr))
+                    # no answer in 20 s: the link is gone even if no error came. The first frame of a session waits
+                    # longer: a server just started loads its models then (~30 s), and dialing again would load them twice
+                    while "folder" in (m := json.loads(await asyncio.wait_for(ws.recv(), 120 if first else 20))):
+                        print(f"서버 기록 폴더: doorcam_web/{m['folder']}", flush=True)  # once per session
+                    first = False
+                    if "error" in m:
+                        raise SystemExit("멈춤: " + m["error"])
+                    for line in reversed(m["moves"]):  # the last 6 calls, newest first: print each once
+                        if line not in said:
+                            said.add(line)
+                            print(line, flush=True)
+                    if n % 50 == 1:
+                        print(f"#{n} {m['head']}  {m['ms']} ms", flush=True)
+        except (OSError, websockets.ConnectionClosed, websockets.InvalidStatus) as e:  # TimeoutError is an OSError
+            print(f"{time.strftime('%H:%M:%S')} 서버 연결 끊김({type(e).__name__}), {wait}초 뒤 다시", flush=True)
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, 30)
 
 
 def main():
