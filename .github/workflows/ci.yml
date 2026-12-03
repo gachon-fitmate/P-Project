@@ -65,8 +65,8 @@ jobs:
   # ═══════════════════════════════════════════════════════════════
   # Job 1: Lint (코드 품질 검사)
   # 로컬에서 미리 돌려보기:
-  #   uv run --locked ruff check .
-  #   uv run --locked ruff format . --check
+  #   uv run --locked ruff check DataBase/ Recommendation/
+  #   uv run --locked ruff format DataBase/ Recommendation/ --check
   # ═══════════════════════════════════════════════════════════════
   lint:
     name: Code Quality
@@ -93,13 +93,14 @@ jobs:
       - name: Run Ruff (lint)
         # 린트: 안 쓰는 import·문법 실수 등을 잡음
         # --output-format=github → 문제 위치가 PR 코드 라인에 표시됨
-        # 루트 app_tracing.py와 DataBase/·Recommendation/·tests/를 모두 검사.
-        # frontend 등 제외 대상은 pyproject.toml에서 관리합니다.
-        run: uv run --locked ruff check . --output-format=github
+        # 요청한 Python 폴더인 DataBase/·Recommendation/만 검사합니다.
+        # frontend의 JavaScript·React는 아래 frontend Job에서 테스트·빌드합니다.
+        # tests/는 Ruff 대상에서 제외하되 아래 test Job에서 실행합니다.
+        run: uv run --locked ruff check DataBase/ Recommendation/ --output-format=github
 
       - name: Run Ruff (format)
         # 포맷 검사: --check는 "고치지 말고 규칙에 맞는지 확인만" (다르면 실패)
-        run: uv run --locked ruff format . --check
+        run: uv run --locked ruff format DataBase/ Recommendation/ --check
 
   # ═══════════════════════════════════════════════════════════════
   # Job 2: Test (단위 테스트)
