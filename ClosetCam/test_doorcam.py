@@ -1,10 +1,12 @@
-import json, tempfile
+import json
+import tempfile
 from pathlib import Path
+
 import cv2
-import numpy as np
-from PIL import Image
 import doorcam
+import numpy as np
 import requests as doorcam_requests
+from PIL import Image
 
 
 def test_doorcam():

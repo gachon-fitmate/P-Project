@@ -1,17 +1,24 @@
 """Read one closet photo and print the eight home states as JSON."""
 
 import argparse
-from contextlib import redirect_stdout
 import json
-from pathlib import Path
 import sys
+from contextlib import redirect_stdout
+from pathlib import Path
 
 import cv2
 import numpy as np
-
 from hanger_runtime import (
-    DEFAULT_CROP_HEIGHT, DEFAULT_CROP_WIDTH, DEFAULT_HOOK_CONF, DEFAULT_STATE_SCORE,
-    HOOK_WEIGHTS, SLOTS_PATH, STATE_WEIGHTS, HangerModels, analyze_slots, fraction,
+    DEFAULT_CROP_HEIGHT,
+    DEFAULT_CROP_WIDTH,
+    DEFAULT_HOOK_CONF,
+    DEFAULT_STATE_SCORE,
+    HOOK_WEIGHTS,
+    SLOTS_PATH,
+    STATE_WEIGHTS,
+    HangerModels,
+    analyze_slots,
+    fraction,
 )
 
 

@@ -4,7 +4,6 @@ from pathlib import Path
 
 import hanger_detection as common
 
-
 ROOT = Path(__file__).resolve().parent
 DATASET = ROOT / "hanger_body_dataset"
 RUNS = ROOT / "hanger_body_runs"

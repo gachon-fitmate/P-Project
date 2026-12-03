@@ -1,9 +1,10 @@
 """Is the garment in the hand one of the registered ones? Two fine-tuned encoders (fashionSigLIP-B, DINOv2-L) plus colour
 compare the frames of one put/take with 3 photos (front, back, side) per garment; a binary classifier turns that into
 p(registered). Weights: match/match_siglip.pt, match/match_dino.pt, match/decider.npz (classifier, unrelated garments)."""
+import math
 from functools import lru_cache
 from pathlib import Path
-import math
+
 import cv2
 import numpy as np
 

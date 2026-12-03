@@ -10,16 +10,28 @@ replays the session exactly (for scoring moves). Those are the frames the judge 
 own video (its full size and frame rate, 4 Mb/s) comes too, in 5 s pieces sent after the session stops: doorcam_web/<time>/raw.webm (or .mp4) + raw.json.
 A phone stores it its own way up (held sideways, the video lies on its side, with no mark saying so), so raw.json "shape"
 keeps, piece by piece, the screen's turn (screen.orientation.angle) and the picture's size as shown: [piece, angle, w, h]."""
-import argparse, asyncio, fnmatch, ipaddress, json, queue, re, secrets, socket, tempfile, threading, time
+import argparse
+import asyncio
+import fnmatch
+import ipaddress
+import json
+import queue
+import re
+import secrets
+import socket
+import tempfile
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import collect
 import cv2
+import live
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
-import collect
-import live
 
 ROOT = live.ROOT
 MODELS, PAGE, REVIEW, KEY_FILE, CERT, OUT = ROOT / "models", ROOT / "camweb.html", ROOT / "camweb_review.html", ROOT / "camweb_key.txt", ROOT / "camweb_cert", ROOT / "doorcam_web"

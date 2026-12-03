@@ -24,7 +24,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-
 from vision import config
 from vision.pipeline import Pipeline
 from vision.session import RegistrationSession

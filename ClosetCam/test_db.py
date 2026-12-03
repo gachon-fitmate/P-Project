@@ -1,8 +1,12 @@
 """db.py against a fake Supabase REST server: pull keeps photos and keys, push writes only the table's columns, the rest stays local"""
-import json, os, tempfile, threading
+import json
+import os
+import tempfile
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
 import db
 
 ROWS = [{"id": "11111111-aaaa", "user_id": "u1", "name": "셔츠", "image_bucket": "b", "image_path": "u1/1/x.jpg", "image_sha256": "s1",

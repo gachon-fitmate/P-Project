@@ -1,9 +1,9 @@
 """Shared model, slot tracking and transport code for the closet camera."""
 
 import argparse
+import json
 from dataclasses import dataclass
 from http.client import HTTPException
-import json
 from pathlib import Path
 from queue import Queue
 from threading import Thread
@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import cv2
-
 
 ROOT = Path(__file__).resolve().parent
 HOOK_WEIGHTS = ROOT / "hanger_runs" / "detect5" / "weights" / "best.pt"

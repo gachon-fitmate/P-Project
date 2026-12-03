@@ -8,8 +8,15 @@ Someone = pixels clearly closer than the empty scene (doorcam/background.png), s
 the empty scene is learned from the first second if missing, or again with `b` in the live window.
 run: python doorcam.py --closet <closet id> [--show]   (camera: records, prints stats every second)
      python doorcam.py --worker                         (backend: analyses recorded sessions as they appear)"""
-import argparse, collections, json, os, shutil, signal, time
+import argparse
+import collections
+import json
+import os
+import shutil
+import signal
+import time
 from pathlib import Path
+
 import cv2
 import numpy as np
 
@@ -146,7 +153,8 @@ def judge(d, cid, ask=None, store=None, find=None):
     against the user's closet one at a time (FashionCLIP shortlist); taken = with the user at closing but not at opening,
     returned = the reverse. Comparing the two shots was left to code: asked to, the 8B model "saw" the jacket in both.
     Writes d/meta.json and flips each garment's "out" flag. Qwen down -> meta gets "error", rerun later."""
-    import web, detect
+    import detect
+    import web
     from PIL import Image
     ask, store, find = ask or web.x.ask_qwen, store or web.UPLOADS, find or detect.find
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))

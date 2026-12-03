@@ -7,12 +7,16 @@
   python more_data.py synth [n]                ATR garment cut-outs pasted, big and blurred, onto the empty rail frames of
       the recordings (nobody there, nothing held) -> collect/synth/images, labels; ready for training, no checking needed
 No folders given: every recording not labelled yet (a folder gets rec/labelled.txt once done)."""
-import io, json, random, sys
+import io
+import json
+import random
+import sys
 from pathlib import Path
-import cv2
-import numpy as np
+
 import collect
+import cv2
 import live
+import numpy as np
 
 ROOT = live.ROOT
 RECS, SYNTH, ATR = ROOT / "doorcam_web", collect.ROOT / "synth", ROOT / "yolo/raw/data"

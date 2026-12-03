@@ -1,22 +1,28 @@
 """Send ordered hanger arrivals for each closet door cycle on a Raspberry Pi."""
 
 import argparse
-from contextlib import contextmanager, redirect_stdout
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import signal
 import sys
+from contextlib import contextmanager, redirect_stdout
+from dataclasses import dataclass
+from pathlib import Path
 from threading import Event
 from time import monotonic
 
 import cv2
-
 from hanger_runtime import (
-    DEFAULT_CROP_HEIGHT, DEFAULT_CROP_WIDTH, DEFAULT_HOOK_CONF, DEFAULT_STATE_SCORE,
-    HOME_IDS, HangerModels, HomeWatcher, OrderedEventSender, http_endpoint, read_frame,
+    DEFAULT_CROP_HEIGHT,
+    DEFAULT_CROP_WIDTH,
+    DEFAULT_HOOK_CONF,
+    DEFAULT_STATE_SCORE,
+    HOME_IDS,
+    HangerModels,
+    HomeWatcher,
+    OrderedEventSender,
+    http_endpoint,
+    read_frame,
 )
-
 
 DEFAULT_CONFIG = Path(__file__).resolve().with_name("hanger_pi.json")
 
