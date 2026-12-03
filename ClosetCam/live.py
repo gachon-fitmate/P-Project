@@ -29,6 +29,7 @@ CONF = .35         # a held garment in one frame
 STRONG = .7        # ...and at least one frame as sure as this
 MIN_SEEN = 5       # frames
 GAP = .7           # s without it: it has gone
+GARMENT_SHARE = .5 # share of a move's crops the garment gate (match.is_garment) must pass, or it is dropped
 MOVED = .12        # how far it must have gone (share of the frame) to count as in or out
 LOWER = .6         # weight of up / down against towards / away from the closet: garments come in from below and leave downwards
 
@@ -282,17 +283,16 @@ class Camera(threading.Thread):
 
 
 def video(path):
-    """a recorded file as if it had just been live"""
-    cap, i, last, t0 = cv2.VideoCapture(str(path)), 0, -9, time.time()
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    """a recorded file as if it had just been live, by each frame's own time in the file (a browser's webm says 1000 fps)"""
+    cap, last, t0 = cv2.VideoCapture(str(path)), -9, time.time()
     while True:
         ok, f = cap.read()
         if not ok:
             return
-        if i / fps - last >= SEE_EVERY - 1e-6:
-            last = i / fps
-            yield t0 + last, f
-        i += 1
+        s = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        if s - last >= SEE_EVERY - 1e-6:
+            last = s
+            yield t0 + s, f
 
 
 @lru_cache(None)
@@ -365,7 +365,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                 (Path(out) / name).write_bytes(cv2.imencode(".jpg", np.hstack([match.square(c) for c in crops]))[1].tobytes())
                 frames = match.embed(crops)
                 ok = match.is_garment(frames) >= .5
-                if ok.mean() < .5:
+                if ok.mean() < GARMENT_SHARE:
                     print(f"옷이 아니어서 버림: {name} ({ok.sum()}/{len(ok)}장)", flush=True)
                     event(out, held, action, start, end, name, garment_frames=f"{ok.sum()}/{len(ok)}", cut=cut, reg_bg=reg_bg, **seqs)
                     continue
