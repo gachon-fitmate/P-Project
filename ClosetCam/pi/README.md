@@ -1,0 +1,123 @@
+# 라즈베리파이5 (fitmate-pi)
+
+카메라 1·2 → **파이5** → 서버 구조에서 파이 쪽 환경입니다. 파이에서는 sudo 없이 사용자 폴더 안에만 설치합니다.
+
+| 항목 | 값 |
+|---|---|
+| 호스트 / 사용자 | `fitmate-pi` / `fitmate-admin` |
+| 주소 | `fitmate-pi.local`(같은 네트워크면 이름으로 찾음). 안 되면 IP, 아이폰 핫스팟에서는 `172.20.10.5` |
+| OS | Debian 13 (trixie), 64bit, Python 3.13 |
+| 가속기 | 없음 (CPU 4코어) → 모델은 NCNN으로 바꿔서 돌림 |
+
+## 파이 안의 폴더
+
+```
+~/fitmate/
+  setup.sh       환경 설치 스크립트 (이 폴더의 setup.sh 복사본, 다시 돌려도 됨)
+  venv/          파이썬 환경 (ultralytics, torch CPU, opencv, ncnn, onnxruntime + 시스템 picamera2)
+  models/        PC에서 올린 .pt 와 NCNN 변환본(<이름>_<크기>_ncnn_model/)
+  logs/          실행 기록
+```
+
+## 자석 센서 (리드 스위치, 2선)
+
+| 선 | 파이 핀 |
+|---|---|
+| 한쪽 | 12번 핀 = **GPIO18** |
+| 다른 쪽 | 9번 핀 = GND |
+
+GPIO18을 입력 + 내부 풀업으로 두고 읽습니다. **자석이 붙으면 0, 떨어지면 1**입니다(2026-12-03 확인). 0.1초쯤 튀는 값이 있으니 코드에서는 디바운스를 겁니다(예: 상태가 0.2초 이상 유지될 때만 인정).
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "pinctrl set 18 ip pu; pinctrl lev 18"
+```
+
+풀업 설정은 재부팅하면 풀리므로 센서를 읽는 프로그램이 시작할 때 다시 겁니다. `pi_cam.py --door 18`이 그렇게 읽어서 문이 열려 있을 때만 카메라를 켭니다(`ClosetCam/README.md`의 라즈베리파이 카메라 참고):
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python pi_cam.py <서버 IP> <key> --cam 0 --door 18"
+```
+
+GPIO 줄은 한 프로그램만 잡을 수 있습니다. 카메라 2대를 각각 `pi_cam.py`로 띄우면 `--door`는 한쪽에만 줄 수 있으니, 둘 다 문에 맞춰 끄려면 한 프로그램이 두 카메라를 맡게 바꿔야 합니다.
+
+## 다른 PC에서 처음 연결 (PC마다 한 번)
+
+파이와 같은 와이파이에 연결한 뒤, 이 저장소의 `ClosetCam` 폴더에서:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pi\key_setup.ps1
+```
+
+비밀번호를 물으면 **2분 안에** 직접 입력합니다(화면에 안 보이는 게 정상). `KEY-OK`가 나오면 끝이고, 그 뒤로는 비밀번호 없이 들어갑니다.
+이름으로 못 찾으면 IP를 줍니다: `-Pi fitmate-admin@172.20.10.5`. 파이 IP는 파이에서 `hostname -I`로 확인합니다.
+
+확인:
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local hostname
+```
+
+## 모델 올리기
+
+```powershell
+scp models\held.pt fitmate-admin@fitmate-pi.local:fitmate/models/
+```
+
+같은 이름으로 올리면 덮어씁니다. 이때 예전 NCNN 변환본(`<이름>_<크기>_ncnn_model/`)은 지워야 새로 변환됩니다:
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "rm -rf ~/fitmate/models/held_*ncnn_model"
+```
+
+사용자 영상으로 미세 학습한 모델(8차 등)은 파이·서버 같은 우리 장비에만 올리고, GitHub·Kaggle에는 올리지 않습니다.
+
+## 속도 재기
+
+```powershell
+scp pi\bench.py pi\bench_pair.py fitmate-admin@fitmate-pi.local:fitmate/
+```
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python bench.py --size 640"
+```
+
+`models/`의 .pt마다 NCNN으로 바꾼 뒤(처음 한 번), torch와 NCNN 각각 1080p 한 장당 시간(ms)과 fps를 찍습니다.
+
+### 잰 값 (2026-12-03, 1080p 한 장, 모델 하나씩, 30회 평균)
+
+| 모델 | 크기 | torch (.pt) | NCNN |
+|---|---|---|---|
+| held (26, 6차) | 640 | 624 ms | **164 ms (6.1 fps)** |
+| | 480 | 348 ms | **90 ms (11.1 fps)** |
+| | 320 | 169 ms | **39 ms (26.0 fps)** |
+| pose | 640 | 279 ms | **78 ms (12.9 fps)** |
+| | 480 | 159 ms | **41 ms (24.6 fps)** |
+| | 320 | 80 ms | **19 ms (53.9 fps)** |
+
+측정이 끝났을 때 온도 61°C, 속도 저하 없음. 무작위 화면으로 잰 값이라 실제 장면에서는 약간 느릴 수 있고, 카메라 2대를 동시에 돌리면 4코어를 나눠 써서 더 느려집니다. held는 640 기준으로 학습·평가했으므로 480·320에서의 정확도는 따로 재야 합니다.
+
+### held + pose 를 프레임마다 같이 돌릴 때 (`bench_pair.py`, NCNN)
+
+| 크기 | 카메라 1대 (코어 4개) | 카메라 2대, 코어 2개씩 (`--pin`) | 카메라 2대, 코어 나누지 않음 |
+|---|---|---|---|
+| 640 | 4.1 fps (243 ms) | 2.1 fps씩 | 1.1 fps씩 |
+| 480 | 7.7 fps (130 ms) | 4.0 fps씩 | 1.4 fps씩 |
+| 320 | 17.1 fps (58 ms) | 9.0 fps씩 | 1.6 fps씩 |
+
+카메라 2대를 돌릴 때는 프로세스마다 코어를 나눠 묶어야 합니다(`os.sched_setaffinity`). 안 묶으면 두 프로세스가 4코어를 서로 다퉈서 절반 넘게 느려집니다. 연속으로 돌린 끝에 온도가 73°C까지 올랐습니다(80°C부터 속도 저하) → 상시 운용하려면 쿨러가 필요합니다.
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python bench_pair.py --size 480 --cams 2 --pin"
+```
+
+## 환경 다시 만들기
+
+```powershell
+scp pi\setup.sh fitmate-admin@fitmate-pi.local:fitmate/
+```
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "bash ~/fitmate/setup.sh"
+```
+
+끝에 `SETUP-OK`와 패키지 버전이 나오면 됩니다.
