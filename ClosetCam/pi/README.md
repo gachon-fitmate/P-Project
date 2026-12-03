@@ -40,6 +40,25 @@ ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python pi_cam.py <�
 
 GPIO 줄은 한 프로그램만 잡을 수 있습니다. 카메라 2대를 각각 `pi_cam.py`로 띄우면 `--door`는 한쪽에만 줄 수 있으니, 둘 다 문에 맞춰 끄려면 한 프로그램이 두 카메라를 맡게 바꿔야 합니다.
 
+## 두 카메라 같이 켜기 (`run_all.sh`)
+
+| 카메라 | 장치 | 프로그램 |
+|---|---|---|
+| 문(외부) USB 1080p | `/dev/video2` | `pi_cam.py --cam 2 --door 18` → 서버 camweb(판정은 서버) |
+| 내부 USB 720p | `/dev/video0` | `incam/hanger_pi.py --stdout-only` (`jy_incam` 브랜치 `pi_incam/` 복사본, 파이에서 판정) |
+
+문 센서(GPIO18)는 `pi_cam.py`가 잡고, `hanger_pi.py`는 `pinctrl`로 읽기만 해서 둘이 같은 문을 봅니다. `pi_cam.py`는 와이파이가 끊기거나 서버가 다시 켜지면 2초(최대 30초) 간격으로 다시 붙습니다(다시 붙으면 서버에선 새 세션).
+
+```powershell
+scp pi\run_all.sh fitmate-admin@fitmate-pi.local:fitmate/
+```
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "bash ~/fitmate/run_all.sh 192.168.0.83"
+```
+
+서버 key는 파이의 `~/fitmate/camweb_key.txt`(서버의 `camweb_key.txt` 사본)에서 읽습니다. 기록: `~/fitmate/logs/pi_cam.log`, `incam.log`(옷걸이 이벤트는 여기에만 남김).
+
 ## ESP32 (옷장 LED)
 
 ESP32-D0WD-V3(4MB)를 파이 USB에 꽂으면 드라이버 없이 `/dev/ttyUSB0`(CP2102)으로 잡힙니다. 칸 LED 배선·명령은 `ClosetCam/README.md`의 "옷장 LED".
