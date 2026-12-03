@@ -2,11 +2,10 @@
 
 from uuid import UUID
 
-from pydantic import SecretStr
 from typing_extensions import Required, TypedDict
 
-from .api import ClothingItem, Outfit, RecommendationResponse
 from .outfit_plan import OutfitPlan
+from .schemas import ClothingItem, Outfit, RecommendationClarification, RecommendationResponse
 from .weather import WeatherInfo
 
 
@@ -29,16 +28,17 @@ class RecommendationState(TypedDict, total=False):
 
     user_id: Required[UUID]
     query: Required[str]
-    access_token: SecretStr  # 사용자 범위의 DB 조회에만 사용한다.
     location: str | None
     selected_clothing_id: UUID | None
+    is_outfit_request: bool
 
     selected_clothing: SelectedClothing
     weather: WeatherInfo
     intent: str
     outfit_plan: OutfitPlan
+    search_queries: dict[str, str]
 
     candidates: list[ClothingCandidate]  # 보유 의류에서 검색한 상위 후보
-    ranked_candidates: list[ClothingCandidate]  # 사용자 선호도 순
+    # ranked_candidates: list[ClothingCandidate]  # 사용자 선호도 순
     outfits: list[Outfit]
-    response: RecommendationResponse  # 이력 저장 후 API로 반환할 결과
+    response: RecommendationResponse | RecommendationClarification

@@ -1,6 +1,12 @@
 # P-Project
 수정될 가능성 다분
 
+# 최초 한 번: uv.lock 생성
+# uv lock
+
+# uv.lock에 기록된 버전으로 설치
+# uv sync --locked
+
 추천 시스템/
 ├── database/
 │   ├── init.py

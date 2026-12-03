@@ -6,4 +6,6 @@ openai>=2,<3
 pydantic>=2,<3
 tqdm>=4.66,<5
 langgraph>=1,<2
+langfuse==5.2.0
+langsmith>=0.14.9,<1
 typing-extensions>=4.7,<5
