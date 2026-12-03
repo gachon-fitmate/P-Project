@@ -1,0 +1,239 @@
+﻿# P-Project CI 워크플로우
+#
+# 이 파일이 하는 일: 코드가 push되거나 PR이 생성될 때 GitHub이 자동으로
+# "코드 품질 검사(lint) → 단위 테스트(test) → PR 결과 코멘트"를 실행합니다.
+# React 테스트·빌드도 함께 실행합니다. Compose 검사는 주석 처리하여 보관합니다.
+# 즉, 불량 코드가 main에 합쳐지기 전에 기계가 먼저 검사해 주는 "자동 수문장"입니다.
+# 실제 병합 차단은 GitHub 브랜치 보호 규칙의 필수 검사로 별도 등록해야 합니다.
+#
+# 위치 규칙: 저장소의 `.github/workflows/` 폴더 안에 있는 .yml 파일을
+#            GitHub Actions가 자동으로 인식해서 실행합니다. (파일명은 자유)
+#
+# 주요 Job (각 Job은 독립된 가상머신에서 실행됨):
+#   1. lint:      Ruff를 사용한 코드 품질·포맷 검사
+#   2. test:      unittest 단위 테스트 (lint 성공 시에만 실행)
+#   3. frontend:  React 테스트 및 프로덕션 빌드 (Python 검사와 병렬 실행)
+#   4. compose:   로컬·운영 Compose 설정 문법 검사 (현재 주석 처리, 실행 안 함)
+#   5. comment:   PR에 전체 결과 코멘트 (검사 성공/실패와 무관하게 실행)
+#
+# 필요한 GitHub Secrets:
+#   - 일반 CI에는 OpenAI·Supabase 운영 키가 필요하지 않습니다. 테스트는 mock을 사용합니다.
+#   - GITHUB_TOKEN은 GitHub이 자동 발급합니다. 직접 등록하지 않습니다.
+#   ※ fork PR·Dependabot PR은 쓰기 권한이 제한되므로 결과 댓글만 건너뜁니다.
+#   ※ AI 리뷰는 scripts/ai_reviewer.py와 별도 키·실행 정책을 준비한 뒤 추가합니다.
+#      현재 프로젝트에 없는 Solar/Upstage 설정은 실행하지 않습니다.
+
+# 워크플로우 이름 (Actions 탭에 표시됨)
+# cd.yml의 workflow_run.workflows와 일치해야 자동 배포가 연결됩니다.
+name: P-Project CI
+
+# ── 트리거: "언제 이 워크플로우를 실행할까?" ──────────────────────────
+on:
+  # main 브랜치로 push 될 때 실행
+  push:
+    branches: [main]
+  # main을 대상으로 PR이 열리거나 업데이트될 때 실행
+  pull_request:
+    branches: [main]
+  # Actions 탭에서 "Run workflow" 버튼으로 수동 실행도 가능하게 함
+  workflow_dispatch:
+# paths 필터는 적용하지 않습니다. 루트 Python 파일·React·Chroma·Docker 변경을
+# 빠뜨리지 않고 검사하며, 필수 CI가 경로 필터로 생략되는 것도 방지합니다.
+
+# 기본 권한은 코드 읽기만 허용하고, 댓글 Job에만 쓰기 권한을 추가합니다.
+permissions:
+  contents: read
+
+# ── 동시 실행 제어 ────────────────────────────────────────────────
+# 같은 브랜치에 연달아 push하면, 아직 돌고 있던 이전 CI는 취소하고 최신 것만 실행
+# (러너 시간 낭비 방지)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# ── 공통 환경변수 ─────────────────────────────────────────────────
+# Python 버전은 .python-version에서 읽어 로컬·Docker와 일치시킵니다.
+# uv는 Dockerfile과 동일한 버전을 사용합니다.
+# UV_VERSION은 이 워크플로우에서 정의하므로 .env나 GitHub Secrets에 추가할 필요 없습니다.
+env:
+  UV_VERSION: '0.11.26'
+  NODE_VERSION: '22'
+  LANGFUSE_TRACING_ENABLED: 'false'
+  LANGSMITH_TRACING: 'false'
+
+jobs:
+  # ═══════════════════════════════════════════════════════════════
+  # Job 1: Lint (코드 품질 검사)
+  # 로컬에서 미리 돌려보기:
+  #   uv run --locked ruff check DataBase/ Recommendation/
+  #   uv run --locked ruff format DataBase/ Recommendation/ --check
+  # ═══════════════════════════════════════════════════════════════
+  lint:
+    name: Code Quality
+    runs-on: ubuntu-latest        # GitHub이 제공하는 우분투 가상머신에서 실행
+    timeout-minutes: 15
+    steps:
+      # uses: 다른 사람이 만들어 둔 "액션"을 재사용하는 문법
+      - uses: actions/checkout@v4          # 1) 저장소 코드를 가상머신으로 내려받기
+      - uses: astral-sh/setup-uv@v6        # 2) uv 설치
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Install Python
+        # 3) .python-version의 Python을 uv로 설치 (setup-python의 OS별 캐시에 의존하지 않음)
+        run: uv python install
+
+      # run: 셸 명령을 직접 실행하는 문법 (로컬 터미널에서 치는 것과 동일)
+      - name: Install dependencies
+        # dependency-groups.dev의 Ruff도 기본 설치. --extra dev는 사용하지 않음.
+        # --locked는 pyproject.toml과 uv.lock이 다르면 실패하여 임의 갱신을 방지.
+        run: uv sync --locked
+
+      - name: Run Ruff (lint)
+        # 린트: 안 쓰는 import·문법 실수 등을 잡음
+        # --output-format=github → 문제 위치가 PR 코드 라인에 표시됨
+        # 요청한 Python 폴더인 DataBase/·Recommendation/만 검사합니다.
+        # frontend의 JavaScript·React는 아래 frontend Job에서 테스트·빌드합니다.
+        # tests/는 Ruff 대상에서 제외하되 아래 test Job에서 실행합니다.
+        run: uv run --locked ruff check DataBase/ Recommendation/ --output-format=github
+
+      - name: Run Ruff (format)
+        # 포맷 검사: --check는 "고치지 말고 규칙에 맞는지 확인만" (다르면 실패)
+        run: uv run --locked ruff format DataBase/ Recommendation/ --check
+
+  # ═══════════════════════════════════════════════════════════════
+  # Job 2: Test (단위 테스트)
+  # 로컬에서 미리 돌려보기: uv run --locked python -m unittest discover -s tests -v
+  # ═══════════════════════════════════════════════════════════════
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: lint                   # lint Job이 성공해야 실행 (실행 순서 보장)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install Python
+        # lint와 동일하게 .python-version을 읽어 uv로 Python 설치
+        run: uv python install
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run tests
+        # 현재 테스트는 Python 기본 unittest 기반으로 pytest 설치가 필요 없습니다.
+        # 외부 서비스는 mock으로 처리하며 운영 .env·Secrets는 전달하지 않습니다.
+        # 공통 환경변수로 Langfuse·LangSmith의 외부 추적 전송도 비활성화합니다.
+        run: uv run --locked python -m unittest discover -s tests -v
+
+  # ═══════════════════════════════════════════════════════════════
+  # Job 3: Frontend (React 테스트 및 빌드)
+  # Python 서버가 제공할 frontend/dist를 실제로 빌드할 수 있는지 확인합니다.
+  # ═══════════════════════════════════════════════════════════════
+  frontend:
+    name: React tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Run React tests
+        run: npm test
+      - name: Build frontend
+        run: npm run build
+
+  # ═══════════════════════════════════════════════════════════════
+  # Job 4: Compose (배포 설정 검사 — 현재 비활성화)
+  # 컨테이너를 실행하지 않고 설정만 검사하므로 실제 API 키는 필요 없습니다.
+  # 재개 시 아래 Job과 comment의 needs·COMPOSE_RESULT·for 구문을 함께 복원합니다.
+  # ═══════════════════════════════════════════════════════════════
+  # compose:
+  #   name: Validate Compose configuration
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 5
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Validate with example settings only
+  #       env:
+  #         P_PROJECT_IMAGE: ghcr.io/example/p-project:validation
+  #       run: |
+  #         cp .env.example .env
+  #         docker compose -f docker-compose.yml config --quiet
+  #         docker compose -f docker-compose.prod.yml config --quiet
+
+  # ═══════════════════════════════════════════════════════════════
+  # Job 5: Comment (PR에 결과 리포트 코멘트 달기)
+  # ═══════════════════════════════════════════════════════════════
+  comment:
+    name: Report Status
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # always() → 앞의 Job이 실패했어도 실행 (실패 결과도 리포트해야 하므로)
+    # PR 이벤트일 때만 실행. fork·Dependabot은 댓글 쓰기 권한이 없어 생략합니다.
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    needs: [lint, test, frontend]  # 모든 검사 결과(needs.*.result)를 참조
+    # Compose 검사 재개 시 위 needs를 아래 설정으로 교체합니다.
+    # needs: [lint, test, frontend, compose]
+    permissions:
+      pull-requests: write        # PR에 코멘트를 달 수 있는 권한 부여
+    steps:
+      - name: Post Comment
+        env:
+          # GITHUB_TOKEN: GitHub이 워크플로우마다 자동 발급하는 임시 토큰 (직접 등록 X)
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          # COMPOSE_RESULT: ${{ needs.compose.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # 코멘트 내용(마크다운 표) 작성. skipped/cancelled도 성공과 구분합니다.
+          echo '### 🛡️ P-Project CI Report' > status_report.md
+          echo '' >> status_report.md
+          echo '| Category | Status |' >> status_report.md
+          echo '|----------|--------|' >> status_report.md
+          EXIT_CODE=0
+          # Compose 검사 재개 시 아래 활성 for 구문을 다음 주석의 구문으로 교체합니다.
+          # for entry in "Lint:$LINT_RESULT" "Test:$TEST_RESULT" "React:$FRONTEND_RESULT" "Compose:$COMPOSE_RESULT"; do
+          for entry in "Lint:$LINT_RESULT" "Test:$TEST_RESULT" "React:$FRONTEND_RESULT"; do
+            category=${entry%%:*}
+            result=${entry#*:}
+            case "$result" in
+              success) icon='✅' ;;
+              skipped|cancelled) icon='⚪'; EXIT_CODE=1 ;;
+              *) icon='❌'; EXIT_CODE=1 ;;
+            esac
+            printf '| **%s** | %s %s |\n' "$category" "$icon" "$result" >> status_report.md
+          done
+          echo '' >> status_report.md
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            echo '🎉 **모든 검사를 통과했습니다!**' >> status_report.md
+          else
+            echo '⚠️ **통과하지 못한 검사가 있습니다.** 로그를 확인해 주세요.' >> status_report.md
+          fi
+          printf '\n[실행 로그 확인](%s)\n' "$RUN_URL" >> status_report.md
+
+          # gh CLI로 PR에 코멘트 전송 (PR 코드는 실행하지 않으므로 checkout 불필요)
+          gh pr comment "$PR_NUMBER" --repo "$GH_REPO" --body-file status_report.md
+          # 실패·취소·건너뜀이 있으면 이 Job도 실패 처리 (PR에 빨간불 표시)
+          exit "$EXIT_CODE"
+
+  # AI Code Review (추후 추가)
+  # 예제의 Solar 리뷰 스크립트는 현재 프로젝트에 없습니다.
+  # OpenAI 기반 scripts/ai_reviewer.py와 리뷰용 키를 준비한 후 별도 Job으로 연결합니다.
