@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import config
 from .crop import crop_garment
@@ -204,6 +205,22 @@ class RegistrationSession:
             self._classify()
             return self._state("done", DONE_MESSAGE, box=box)
         return self._state("captured", f"저장했습니다. {PROMPTS[self.target]}", box=box)
+
+    def save_latest(self, raw_dir=None, crop_dir=None):
+        """방금 저장된 한 장을 파일로 남긴다.
+
+        원본 프레임은 <raw_dir>/<방향>/ 아래에 둔다. 학습 데이터 폴더 구조와 같아서
+        옷마다 폴더를 바꿔 가며 찍으면 그대로 학습에 쓸 수 있다.
+        """
+        result, stamp = self.results[-1], time.strftime("%Y%m%d_%H%M%S")
+        if raw_dir:
+            out = Path(raw_dir) / result.view
+            out.mkdir(parents=True, exist_ok=True)
+            self.frames[-1].save(out / f"{stamp}.jpg", quality=95)
+        if crop_dir:
+            out = Path(crop_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            result.image.save(out / f"{stamp}_{result.view}.jpg", quality=95)
 
     def _classify(self):
         """모은 사진 전체로 종류를 정한다. 한 벌이므로 모든 사진에 같은 종류를 기록한다."""
