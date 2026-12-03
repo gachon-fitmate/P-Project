@@ -74,6 +74,30 @@ def test_db():
     srv.shutdown()
 
 
+def test_dotenv():  # a made-up repo: P/.env and P/ClosetCam/; the real .env and DB are never touched
+    keys, root, saved = ("SUPABASE_URL", "SUPABASE_KEY", "FITMATE_USER_ID", "FITMATE_NO_DB"), db.ROOT, dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / ".env").write_text('OPENAI_API_KEY=x\nSUPABASE_URL="http://f"\nSUPABASE_KEY=k\nIMPORT_USER_ID=u9\n', encoding="utf-8")
+            db.ROOT = Path(d) / "ClosetCam"
+            for k in keys:
+                os.environ.pop(k, None)
+            db.dotenv()
+            assert db.env() == ("http://f", "k", "u9")
+            assert os.environ.get("OPENAI_API_KEY") == saved.get("OPENAI_API_KEY")  # only the DB's three are read
+            os.environ["SUPABASE_KEY"] = "mine"  # the environment wins over the file
+            db.dotenv()
+            assert db.env()[1] == "mine"
+            os.environ["FITMATE_NO_DB"] = "1"  # off, file or not
+            db.dotenv()
+            assert not db.on()
+    finally:
+        db.ROOT = root
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 if __name__ == "__main__":
     test_db()
+    test_dotenv()
     print("ok")

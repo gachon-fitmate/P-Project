@@ -81,6 +81,10 @@ ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && venv/bin/python pi_stream.py
 python live.py --url "http://fitmate-pi.local:8090/stream?key=<파이가 알려 준 key>" --side right
 ```
 
+내부 카메라까지 같이 켜려면 1번 대신 `ssh fitmate-admin@fitmate-pi.local "bash ~/fitmate/run_all.sh stream"`(기록 `pi_stream.log`, `incam.log`).
+
+팀 DB는 저장소 맨 위 `.env`(GitHub에 없음, 팀원에게 받음)의 `SUPABASE_URL`·`SUPABASE_KEY`·`IMPORT_USER_ID`를 `live.py`·`camweb.py`가 시작할 때 읽어 연결합니다. DB를 건드리지 않고 시험하려면 PowerShell에서 `$env:FITMATE_NO_DB=1`을 먼저 실행합니다.
+
 창에 상자와 판정이 나옵니다(`q`로 끝, 창 없이: `--no-window`). key는 파이의 `~/fitmate/pi_stream_key.txt`(처음 실행 때 만들어짐, GitHub에 올리지 않음). 이 방식에는 문 센서로 카메라를 끄는 기능이 없습니다(계속 보냄). 내부 카메라는 `run_all.sh`처럼 파이에서 따로 돌립니다.
 
 ## ESP32 (옷장 LED)
