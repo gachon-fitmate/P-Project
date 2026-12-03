@@ -448,6 +448,7 @@ def main():
     ap.add_argument("--state", action="store_true")
     ap.add_argument("--resolve", nargs=2, metavar=("U번호", "이름"))
     a = ap.parse_args()
+    db.dotenv()  # the repo's .env -> the team DB on any PC (FITMATE_NO_DB=1: off)
     if a.add:
         return add(a.add[0], a.add[1:])
     if a.state or a.resolve:

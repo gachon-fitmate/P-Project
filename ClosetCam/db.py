@@ -1,5 +1,6 @@
 """The team's Fitmate DB (Supabase, table clothes) <-> the door camera, over Supabase's REST API.
-Set in the environment (never in a file here):  SUPABASE_URL, SUPABASE_KEY (a server key: the camera writes), FITMATE_USER_ID
+Set in the environment, or in the repo's .env (dotenv(), never committed):  SUPABASE_URL, SUPABASE_KEY (a server key: the camera
+writes), FITMATE_USER_ID (or IMPORT_USER_ID). FITMATE_NO_DB=1 keeps it off (trying things without touching the team DB)
 Unset -> off: everything stays on this PC exactly as before.
   pull(): the user's clothes rows + their photo -> db_cache/<id>/front.<ext>, used as registered garments (live.garments).
           The DB keeps one photo per garment: back.* / side.* put in the same folder by hand stay local and are used too.
@@ -16,6 +17,28 @@ CACHE, LOCAL = ROOT / "db_cache", ROOT / "db_local.jsonl"
 TABLE = "clothes"
 IN_CLOSET = True  # is_available = the garment is really in the closet (team, 11-29)
 TIMEOUT = 15
+
+
+def dotenv():
+    """the three settings from the repo's .env (P-Project/.env, gitignored) into the environment when it has not got them:
+    live.py and camweb.py call this when started, so a PC with that file reaches the DB with no setup. Only these three are
+    read (the file holds other services' keys too); FITMATE_USER_ID may be there as IMPORT_USER_ID. FITMATE_NO_DB=1: off.
+    Tests import db without calling this, so they never reach the real DB"""
+    if os.environ.get("FITMATE_NO_DB"):
+        for k in ("SUPABASE_URL", "SUPABASE_KEY", "FITMATE_USER_ID"):
+            os.environ.pop(k, None)
+        return
+    f = {}
+    for p in (ROOT.parent / ".env", ROOT / ".env"):
+        if p.exists():
+            for l in p.read_text(encoding="utf-8-sig").splitlines():
+                k, eq, v = l.partition("=")
+                if eq and k.strip() in ("SUPABASE_URL", "SUPABASE_KEY", "FITMATE_USER_ID", "IMPORT_USER_ID"):
+                    f.setdefault(k.strip(), v.strip().strip("\"'"))
+    f.setdefault("FITMATE_USER_ID", f.pop("IMPORT_USER_ID", ""))
+    for k, v in f.items():
+        if v and not os.environ.get(k):
+            os.environ[k] = v
 
 
 def env():

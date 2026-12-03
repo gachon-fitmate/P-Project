@@ -401,6 +401,7 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--http", action="store_true", help="no https: cameras then work only at http://localhost")
     a = ap.parse_args()
+    live.db.dotenv()  # the repo's .env -> the team DB on any PC (FITMATE_NO_DB=1: off)
     s = "http" if a.http else "https"
     for h in ["localhost"] + ips():
         print(f"{s}://{h}:{a.port}/?key={KEY}", flush=True)
