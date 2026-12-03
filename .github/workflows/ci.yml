@@ -54,6 +54,7 @@ concurrency:
 # ── 공통 환경변수 ─────────────────────────────────────────────────
 # Python 버전은 .python-version에서 읽어 로컬·Docker와 일치시킵니다.
 # uv는 Dockerfile과 동일한 버전을 사용합니다.
+# UV_VERSION은 이 워크플로우에서 정의하므로 .env나 GitHub Secrets에 추가할 필요 없습니다.
 env:
   UV_VERSION: '0.11.26'
   NODE_VERSION: '22'
@@ -74,13 +75,14 @@ jobs:
     steps:
       # uses: 다른 사람이 만들어 둔 "액션"을 재사용하는 문법
       - uses: actions/checkout@v4          # 1) 저장소 코드를 가상머신으로 내려받기
-      - uses: actions/setup-python@v5      # 2) 파이썬 설치
-        with:
-          python-version-file: .python-version
-      - uses: astral-sh/setup-uv@v6        # 3) uv 설치
+      - uses: astral-sh/setup-uv@v6        # 2) uv 설치
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
+
+      - name: Install Python
+        # 3) .python-version의 Python을 uv로 설치 (setup-python의 OS별 캐시에 의존하지 않음)
+        run: uv python install
 
       # run: 셸 명령을 직접 실행하는 문법 (로컬 터미널에서 치는 것과 동일)
       - name: Install dependencies
@@ -110,13 +112,13 @@ jobs:
     needs: lint                   # lint Job이 성공해야 실행 (실행 순서 보장)
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v6
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
+      - name: Install Python
+        # lint와 동일하게 .python-version을 읽어 uv로 Python 설치
+        run: uv python install
       - name: Install dependencies
         run: uv sync --locked
       - name: Run tests
