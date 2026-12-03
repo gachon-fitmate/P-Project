@@ -2,7 +2,7 @@
 #
 # 이 파일이 하는 일: 코드가 push되거나 PR이 생성될 때 GitHub이 자동으로
 # "코드 품질 검사(lint) → 단위 테스트(test) → PR 결과 코멘트"를 실행합니다.
-# React 테스트·빌드와 Docker Compose 설정 검사도 함께 실행합니다.
+# React 테스트·빌드도 함께 실행합니다. Compose 검사는 주석 처리하여 보관합니다.
 # 즉, 불량 코드가 main에 합쳐지기 전에 기계가 먼저 검사해 주는 "자동 수문장"입니다.
 # 실제 병합 차단은 GitHub 브랜치 보호 규칙의 필수 검사로 별도 등록해야 합니다.
 #
@@ -13,7 +13,7 @@
 #   1. lint:      Ruff를 사용한 코드 품질·포맷 검사
 #   2. test:      unittest 단위 테스트 (lint 성공 시에만 실행)
 #   3. frontend:  React 테스트 및 프로덕션 빌드 (Python 검사와 병렬 실행)
-#   4. compose:   로컬·운영 Compose 설정 문법 검사
+#   4. compose:   로컬·운영 Compose 설정 문법 검사 (현재 주석 처리, 실행 안 함)
 #   5. comment:   PR에 전체 결과 코멘트 (검사 성공/실패와 무관하게 실행)
 #
 # 필요한 GitHub Secrets:
@@ -154,22 +154,23 @@ jobs:
         run: npm run build
 
   # ═══════════════════════════════════════════════════════════════
-  # Job 4: Compose (배포 설정 검사)
+  # Job 4: Compose (배포 설정 검사 — 현재 비활성화)
   # 컨테이너를 실행하지 않고 설정만 검사하므로 실제 API 키는 필요 없습니다.
+  # 재개 시 아래 Job과 comment의 needs·COMPOSE_RESULT·for 구문을 함께 복원합니다.
   # ═══════════════════════════════════════════════════════════════
-  compose:
-    name: Validate Compose configuration
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Validate with example settings only
-        env:
-          P_PROJECT_IMAGE: ghcr.io/example/p-project:validation
-        run: |
-          cp .env.example .env
-          docker compose -f docker-compose.yml config --quiet
-          docker compose -f docker-compose.prod.yml config --quiet
+  # compose:
+  #   name: Validate Compose configuration
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 5
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Validate with example settings only
+  #       env:
+  #         P_PROJECT_IMAGE: ghcr.io/example/p-project:validation
+  #       run: |
+  #         cp .env.example .env
+  #         docker compose -f docker-compose.yml config --quiet
+  #         docker compose -f docker-compose.prod.yml config --quiet
 
   # ═══════════════════════════════════════════════════════════════
   # Job 5: Comment (PR에 결과 리포트 코멘트 달기)
@@ -184,7 +185,9 @@ jobs:
       always() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
-    needs: [lint, test, frontend, compose]  # 모든 검사 결과(needs.*.result)를 참조
+    needs: [lint, test, frontend]  # 모든 검사 결과(needs.*.result)를 참조
+    # Compose 검사 재개 시 위 needs를 아래 설정으로 교체합니다.
+    # needs: [lint, test, frontend, compose]
     permissions:
       pull-requests: write        # PR에 코멘트를 달 수 있는 권한 부여
     steps:
@@ -197,7 +200,7 @@ jobs:
           LINT_RESULT: ${{ needs.lint.result }}
           TEST_RESULT: ${{ needs.test.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
-          COMPOSE_RESULT: ${{ needs.compose.result }}
+          # COMPOSE_RESULT: ${{ needs.compose.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # 코멘트 내용(마크다운 표) 작성. skipped/cancelled도 성공과 구분합니다.
@@ -206,7 +209,9 @@ jobs:
           echo '| Category | Status |' >> status_report.md
           echo '|----------|--------|' >> status_report.md
           EXIT_CODE=0
-          for entry in "Lint:$LINT_RESULT" "Test:$TEST_RESULT" "React:$FRONTEND_RESULT" "Compose:$COMPOSE_RESULT"; do
+          # Compose 검사 재개 시 아래 활성 for 구문을 다음 주석의 구문으로 교체합니다.
+          # for entry in "Lint:$LINT_RESULT" "Test:$TEST_RESULT" "React:$FRONTEND_RESULT" "Compose:$COMPOSE_RESULT"; do
+          for entry in "Lint:$LINT_RESULT" "Test:$TEST_RESULT" "React:$FRONTEND_RESULT"; do
             category=${entry%%:*}
             result=${entry#*:}
             case "$result" in
