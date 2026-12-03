@@ -14,7 +14,10 @@ class RecommendationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: UserQuery
-    location: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    location: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+        | None
+    ) = None
     selected_clothing_id: UUID | None = None
 
 
@@ -24,6 +27,7 @@ class ClothingItem(BaseModel):
     category: Literal["top", "bottom", "outer"]
     photo_url: str | None = None
     storage_location: str | None = None
+    similarity: float | None = None
 
 
 class Outfit(BaseModel):
@@ -35,6 +39,18 @@ class Outfit(BaseModel):
 class RecommendationResponse(BaseModel):
     recommendation_id: UUID
     outfits: list[Outfit]
+    search_queries: dict[str, str] = Field(default_factory=dict)
+
+
+class RequestIntentReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_outfit_request: bool
+
+
+class RecommendationClarification(BaseModel):
+    status: Literal["needs_clarification"] = "needs_clarification"
+    message: str = "코디 추천을 원하시는 상황이나 원하는 옷차림을 다시 입력해 주세요. 예: 내일 출근할 때 입을 단정한 코디를 추천해 줘."
 
 
 class FeedbackRequest(BaseModel):

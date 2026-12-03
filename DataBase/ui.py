@@ -1,38 +1,83 @@
-"""로컬 옷장 화면. 프로젝트 루트에서 python -m recommendation.ui로 실행한다."""
+"""단일 사용자 옷장 서버. uv run --locked python -m DataBase.ui로 실행한다."""
 
 import argparse
 import json
 import logging
+import mimetypes
 import os
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from DataBase.Scripts.clients import get_supabase_client
+from Recommendation.errors import (
+    InvalidRecommendationLocation,
+    RecommendationError,
+    SelectedClothingNotFound,
+)
+from Recommendation.graph import recommend
+from Recommendation.schemas import RecommendationClarification, RecommendationRequest
 
-_PAGE = Path(__file__).with_name("wardrobe.html")
+_FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 
-def load_clothes(user_id: str) -> list[dict]:
-    user_id = str(UUID(user_id))
+@dataclass(frozen=True)
+class WardrobeUser:
+    id: UUID
+
+
+def get_wardrobe_user() -> WardrobeUser:
+    """Use the configured owner for the localhost-only tool."""
+    get_supabase_client()  # Load .env and validate the API-key configuration.
+    user_id = os.getenv("IMPORT_USER_ID", "").strip()
+    if not user_id:
+        raise ValueError(".env에 IMPORT_USER_ID를 설정해 주세요.")
+    try:
+        return WardrobeUser(id=UUID(user_id))
+    except ValueError:
+        raise ValueError("IMPORT_USER_ID는 UUID 형식으로 입력해 주세요.") from None
+
+
+def load_clothes() -> list[dict]:
+    """Browse the configured owner's wardrobe using the local server's API key."""
+    # The client factory loads .env before we read IMPORT_USER_ID.
     db = get_supabase_client()
+    user_id = os.getenv("IMPORT_USER_ID", "").strip()
+    if not user_id:
+        raise ValueError(".env에 IMPORT_USER_ID를 설정해 주세요.")
+    try:
+        user_id = str(UUID(user_id))
+    except ValueError:
+        raise ValueError("IMPORT_USER_ID는 UUID 형식으로 입력해 주세요.") from None
     clothes = []
     offset = 0
     while True:
         rows = (
             db.table("clothes")
             .select("*")
-            .eq("user_id", user_id).order("id").range(offset, offset + 99).execute().data
+            .eq("user_id", user_id)
+            .order("id")
+            .range(offset, offset + 99)
+            .execute()
+            .data
         )
         if not rows:
             break
         for row in rows:
-            item = {key: row.get(key) for key in ("id", "name", "category", "color", "material", "storage_location")}
+            item = {
+                key: row.get(key)
+                for key in ("id", "name", "category", "color", "material", "storage_location")
+            }
             item["photo_url"] = None
             if row.get("image_bucket") and row.get("image_path"):
                 try:
-                    signed = db.storage.from_(row["image_bucket"]).create_signed_url(row["image_path"], 600)
+                    signed = db.storage.from_(row["image_bucket"]).create_signed_url(
+                        row["image_path"], 600
+                    )
                     item["photo_url"] = signed.get("signedURL")
                 except Exception:
                     logging.warning("사진 URL 생성 실패: %s", row["id"])
@@ -42,17 +87,54 @@ def load_clothes(user_id: str) -> list[dict]:
 
 
 class WardrobeHandler(BaseHTTPRequestHandler):
+    def _validate_access(self, *, check_origin: bool = False) -> bool:
+        """Validate request addresses; this does not authenticate a user."""
+        authority = self.headers.get("Host", "")
+        try:
+            parsed = urlsplit(f"//{authority}")
+            host = parsed.hostname
+            # Accessing port also rejects invalid port numbers.
+            parsed.port
+            valid = (
+                bool(host)
+                and not parsed.username
+                and not parsed.password
+                and not parsed.path
+                and not parsed.query
+                and not parsed.fragment
+                and not any(char.isspace() for char in authority)
+            )
+        except ValueError:
+            valid = False
+            host = None
+        allowed_hosts = {
+            value.strip().lower()
+            for value in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+            if value.strip()
+        }
+        if not valid or host not in allowed_hosts:
+            self._send(403, b"Host not allowed", "text/plain")
+            return False
+        if check_origin:
+            configured = os.getenv("ALLOWED_ORIGINS")
+            allowed_origins = (
+                {value.strip() for value in configured.split(",") if value.strip()}
+                if configured is not None
+                else {f"http://{authority}"}
+            )
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in allowed_origins:
+                self._send(403, b"Invalid origin", "text/plain")
+                return False
+        return True
+
     def do_POST(self) -> None:
-        host = self.headers.get("Host", "").split(":")[0].lower()
-        if host not in {"localhost", "127.0.0.1"}:
-            self._send(403, b"Localhost only", "text/plain")
-            return
-        if self.headers.get("Origin") not in {None, f"http://{self.headers.get('Host')}"}:
-            self._send(403, b"Invalid origin", "text/plain")
+        if not self._validate_access(check_origin=True):
             return
         if urlsplit(self.path).path != "/api/outfit":
             self._send(404, b"Not found", "text/plain")
             return
+        streaming = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 16384:
@@ -60,39 +142,67 @@ class WardrobeHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError("요청 형식이 올바르지 않습니다.")
-            query, location = payload.get("query"), payload.get("location", "Seoul")
-            if not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000:
-                raise ValueError("코디 요청을 1~2000자로 입력해 주세요.")
-            if not isinstance(location, str) or not 2 <= len(location.strip()) <= 200:
-                raise ValueError("지역명을 2~200자로 입력해 주세요.")
-            selected_id = payload.get("selected_clothing_id")
-            if selected_id is not None:
-                if not isinstance(selected_id, str):
-                    raise ValueError("선택한 의류 ID는 UUID 문자열이어야 합니다.")
-                selected_id = str(UUID(selected_id))
-            from Recommendation.outfit_plan import generate_outfit_with_images
-            from Recommendation.weather import get_weather
-
-            weather = get_weather(location.strip())
-            recommendation = generate_outfit_with_images(
-                query.strip(), weather, selected_clothing_id=selected_id
+            request = RecommendationRequest.model_validate(payload)
+            user = get_wardrobe_user()
+            if "application/x-ndjson" in self.headers.get("Accept", ""):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                streaming = True
+                recommendation = recommend(user, request, on_progress=self._stream_event)
+            else:
+                recommendation = recommend(user, request)
+            result = recommendation.model_dump(mode="json")
+            if isinstance(recommendation, RecommendationClarification):
+                status = 422
+                result["error"] = recommendation.message
+            else:
+                status = 200
+        except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
+            return
+        except SelectedClothingNotFound as exc:
+            status, result = 404, {"error": str(exc)}
+        except InvalidRecommendationLocation as exc:
+            status, result = 400, {"error": str(exc)}
+        except RecommendationError:
+            status, result = (
+                503,
+                {"error": "추천 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."},
             )
-            result = {
-                "weather": weather.model_dump(),
-                "outfit": recommendation.plan.model_dump(),
-                "matches": recommendation.matches.model_dump(mode="json"),
-                "selected_clothing": (
-                    recommendation.selected_clothing.model_dump(mode="json")
-                    if recommendation.selected_clothing else None
-                ),
-            }
-            status = 200
+        except ValidationError:
+            status, result = (
+                400,
+                {"error": "요청 문장, 지역 또는 선택한 의류 ID 형식을 확인해 주세요."},
+            )
         except ValueError as exc:
             status, result = 400, {"error": str(exc)}
         except Exception:
             logging.exception("코디 제안 실패")
-            status, result = 502, {"error": "코디 제안을 받지 못했습니다. 날씨·OpenAI 연결과 서버 로그를 확인해 주세요."}
-        self._send(status, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            status, result = (
+                502,
+                {
+                    "error": "코디 제안을 받지 못했습니다. 날씨·OpenAI 연결과 서버 로그를 확인해 주세요."
+                },
+            )
+        if streaming:
+            try:
+                self._stream_event({"type": "result" if status == 200 else "error", "data": result})
+            except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
+                pass
+        else:
+            self._send(
+                status,
+                json.dumps(result, ensure_ascii=False).encode(),
+                "application/json; charset=utf-8",
+            )
+
+    def _stream_event(self, event):
+        self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.wfile.flush()
 
     def _send(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
@@ -103,45 +213,69 @@ class WardrobeHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        # 로컬 DB 열람 화면은 localhost에서만 제공한다.
-        host = self.headers.get("Host", "").split(":")[0].lower()
-        if host not in {"localhost", "127.0.0.1"}:
-            self._send(403, b"Localhost only", "text/plain")
+        if not self._validate_access():
             return
         request = urlsplit(self.path)
+        if request.path == "/healthz":
+            # Liveness only: do not call Supabase, Chroma or a paid LLM API.
+            self._send(200, b'{"status": "ok"}', "application/json; charset=utf-8")
+            return
         if request.path == "/":
-            self._send(200, _PAGE.read_bytes(), "text/html; charset=utf-8")
+            page = _FRONTEND / "index.html"
+            if not page.is_file():
+                self._send(
+                    503,
+                    "React UI를 먼저 빌드해 주세요: cd frontend && npm ci && npm run build".encode(),
+                    "text/plain; charset=utf-8",
+                )
+                return
+            self._send(200, page.read_bytes(), "text/html; charset=utf-8")
+            return
+        if request.path.startswith("/assets/"):
+            root = (_FRONTEND / "assets").resolve()
+            asset = (_FRONTEND / unquote(request.path).lstrip("/")).resolve()
+            if not asset.is_relative_to(root) or not asset.is_file():
+                self._send(404, b"Not found", "text/plain")
+                return
+            content_type = (
+                {".js": "text/javascript", ".css": "text/css"}.get(asset.suffix)
+                or mimetypes.guess_type(asset.name)[0]
+                or "application/octet-stream"
+            )
+            self._send(200, asset.read_bytes(), content_type)
             return
         if request.path != "/api/clothes":
             self._send(404, b"Not found", "text/plain")
             return
         try:
-            # 클라이언트 팩토리가 프로젝트 .env를 불러온다.
-            get_supabase_client()
-            user_id = parse_qs(request.query).get("user_id", [""])[0].strip()
-            user_id = user_id or os.getenv("IMPORT_USER_ID", "").strip()
-            if not user_id:
-                raise ValueError("사용자 ID를 입력하거나 .env의 IMPORT_USER_ID를 설정해 주세요.")
-            try:
-                UUID(user_id)
-            except ValueError:
-                raise ValueError("사용자 ID는 UUID 형식으로 입력해 주세요.") from None
-            result = {"clothes": load_clothes(user_id)}
+            result = {"clothes": load_clothes()}
             status = 200
         except ValueError as exc:
             status, result = 400, {"error": str(exc)}
         except Exception:
             logging.exception("옷장 조회 실패")
-            status, result = 502, {"error": "옷을 불러오지 못했습니다. Supabase 연결, 키 권한과 서버 로그를 확인해 주세요."}
-        self._send(status, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            status, result = (
+                502,
+                {
+                    "error": "옷을 불러오지 못했습니다. Supabase 연결, 키 권한과 서버 로그를 확인해 주세요."
+                },
+            )
+        self._send(
+            status,
+            json.dumps(result, ensure_ascii=False).encode(),
+            "application/json; charset=utf-8",
+        )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="localhost 옷장 화면")
-    parser.add_argument("--port", type=int, default=8501)
+    parser = argparse.ArgumentParser(description="단일 사용자 옷장 서버")
+    parser.add_argument("--host", default=os.getenv("APP_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=os.getenv("APP_PORT", "8501"))
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), WardrobeHandler) as server:
-        print(f"옷장 화면 http://localhost:{args.port} (종료: Ctrl+C)", flush=True)
+    if not 1 <= args.port <= 65535:
+        parser.error("--port는 1~65535 범위여야 합니다.")
+    with ThreadingHTTPServer((args.host, args.port), WardrobeHandler) as server:
+        print(f"옷장 서버 수신 주소 {args.host}:{args.port} (종료: Ctrl+C)", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

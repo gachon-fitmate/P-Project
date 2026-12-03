@@ -9,14 +9,15 @@ from pathlib import Path
 from uuid import UUID
 
 from dotenv import load_dotenv
-from openai import OpenAI, OpenAIError
-from pydantic import ValidationError
+from openai import OpenAI as OpenAIClient
+from openai import OpenAIError
 
+from app_tracing import OpenAI, observe
 from DataBase.Scripts.clients import get_supabase_client
+
 from .clothing_search import OutfitWithImages, SelectedClothingImage, search_clothes
 from .prompts import OUTFIT_PLAN_PROMPT
-from .schemas import GarmentSpec, OutfitPlan, OutfitPlanInput, UserQuery
-
+from .schemas import OutfitPlan, OutfitPlanInput
 from .weather import WeatherInfo, WeatherLookupError, get_weather
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +27,7 @@ def generate_outfit_plan(
     query: str,
     weather: WeatherInfo,
     *,
-    client: OpenAI | None = None,
+    client: OpenAIClient | None = None,
     model: str | None = None,
     intent: str | None = None,
     selected_clothing: dict[str, str] | None = None,
@@ -57,6 +58,7 @@ def generate_outfit_plan(
     return result
 
 
+@observe(name="recommend-outfits-with-images", as_type="chain")
 def generate_outfit_with_images(
     query: str,
     weather: WeatherInfo,
@@ -77,8 +79,13 @@ def generate_outfit_with_images(
     if selected_clothing_id is not None:
         clothing_id = str(UUID(str(selected_clothing_id)))
         rows = (
-            db.table("clothes").select("*").eq("user_id", owner)
-            .eq("id", clothing_id).limit(1).execute().data
+            db.table("clothes")
+            .select("*")
+            .eq("user_id", owner)
+            .eq("id", clothing_id)
+            .limit(1)
+            .execute()
+            .data
         )
         if not rows:
             raise ValueError("선택한 옷을 사용자 옷장에서 찾을 수 없습니다.")
@@ -90,24 +97,33 @@ def generate_outfit_with_images(
                 context[key] = str(row[key])
         if row.get("image_bucket") and row.get("image_path"):
             try:
-                signed = db.storage.from_(row["image_bucket"]).create_signed_url(row["image_path"], 600)
+                signed = db.storage.from_(row["image_bucket"]).create_signed_url(
+                    row["image_path"], 600
+                )
                 selected.photo_url = signed["signedURL"]
             except Exception:
                 logging.warning("선택한 옷의 사진 URL 생성 실패: %s", clothing_id)
     plan = generate_outfit_plan(query, weather, selected_clothing=context)
     matches = search_clothes(
-        plan, user_id=owner, top_k=top_k, db=db,
+        plan,
+        user_id=owner,
+        top_k=top_k,
+        db=db,
         excluded_category=selected.category if selected else None,
     )
     return OutfitWithImages(plan=plan, matches=matches, selected_clothing=selected)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="날씨를 조회하고 AI 코디 결과를 JSON으로 출력합니다.")
+    parser = argparse.ArgumentParser(
+        description="날씨를 조회하고 AI 코디 결과를 JSON으로 출력합니다."
+    )
     parser.add_argument("--location", default="서울", help="날씨를 조회할 지역명 (기본값: 서울)")
     parser.add_argument("--country-code", help="지역을 한정할 국가 코드 (예: KR)")
     parser.add_argument("--query", default="출근할 때 입을 단정한 코디", help="코디 요청 문장")
-    parser.add_argument("--at", type=datetime.fromisoformat, help="시간대가 포함된 ISO 8601 예보 시각")
+    parser.add_argument(
+        "--at", type=datetime.fromisoformat, help="시간대가 포함된 ISO 8601 예보 시각"
+    )
     parser.add_argument("--user-id", help="보유 의류 사용자 UUID · 생략 시 IMPORT_USER_ID 사용")
     parser.add_argument("--top-k", type=int, choices=range(1, 11), default=3)
     args = parser.parse_args(argv)
@@ -128,7 +144,9 @@ def main(argv: list[str] | None = None) -> int:
             query, weather, user_id=args.user_id, top_k=args.top_k
         )
     except OpenAIError as exc:
-        parser.exit(1, f"OpenAI 요청 실패 ({type(exc).__name__}). API 설정과 연결을 확인해 주세요.\n")
+        parser.exit(
+            1, f"OpenAI 요청 실패 ({type(exc).__name__}). API 설정과 연결을 확인해 주세요.\n"
+        )
     except Exception as exc:
         parser.exit(1, f"코디 생성 또는 의류 검색 실패 ({type(exc).__name__}). {exc}\n")
 

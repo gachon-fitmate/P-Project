@@ -3,24 +3,28 @@
 python DataBase/Scripts/analyze_clothes.py --dry-run
 python DataBase/Scripts/analyze_clothes.py --limit 1
 """
+
 import argparse
 import base64
 import hashlib
 import io
 import os
-
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
-from tqdm import tqdm
+
 from dotenv import load_dotenv
-from openai import OpenAI
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
+from tqdm import tqdm
+
+from app_tracing import OpenAI, observe
 from DataBase.prompts import CLOTHES_ANALYSIS_PROMPT
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parent.parent if SCRIPT_DIR.name.lower() == "scripts" else SCRIPT_DIR.parent
+PROJECT_ROOT = (
+    SCRIPT_DIR.parent.parent if SCRIPT_DIR.name.lower() == "scripts" else SCRIPT_DIR.parent
+)
 
 
 class ClothingAnalysis(BaseModel):
@@ -60,10 +64,19 @@ def analyze_image(ai, payload: bytes, model: str) -> ClothingAnalysis:
     response = ai.responses.parse(
         model=model,
         instructions=CLOTHES_ANALYSIS_PROMPT,
-        input=[{"role": "user", "content": [
-            {"type": "input_text", "text": "사진의 의류 한 벌을 분석해주세요."},
-            {"type": "input_image", "image_url": f"data:{mime};base64,{encoded}", "detail": "auto"},
-        ]}],
+        input=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "사진의 의류 한 벌을 분석해주세요."},
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:{mime};base64,{encoded}",
+                        "detail": "auto",
+                    },
+                ],
+            }
+        ],
         text_format=ClothingAnalysis,
         max_output_tokens=2000,
         store=False,
@@ -78,29 +91,39 @@ def analyze_image(ai, payload: bytes, model: str) -> ClothingAnalysis:
 
 def guarded_update(db, row: dict, values: dict):
     # Do not attach an old image's result to a replaced image.
-    return (db.table("clothes").update(values)
-            .eq("id", row["id"]).eq("user_id", row["user_id"])
-            .eq("image_sha256", row["image_sha256"])
-            .eq("image_path", row["image_path"])
-            .eq("image_bucket", row["image_bucket"]).execute())
+    return (
+        db.table("clothes")
+        .update(values)
+        .eq("id", row["id"])
+        .eq("user_id", row["user_id"])
+        .eq("image_sha256", row["image_sha256"])
+        .eq("image_path", row["image_path"])
+        .eq("image_bucket", row["image_bucket"])
+        .execute()
+    )
 
 
+@observe(name="analyze-clothing-image", capture_input=False, capture_output=False)
 def process_one(db, ai, row: dict, model: str) -> None:
     payload = db.storage.from_(row["image_bucket"]).download(row["image_path"])
     if hashlib.sha256(payload).hexdigest() != row["image_sha256"]:
         raise ValueError("Storage image hash differs from the clothes record")
     result = analyze_image(ai, payload, model)
-    saved = guarded_update(db, row, {
-        "description": result.description.strip(),
-        "color": ", ".join(result.colors) or None,
-        "pattern": result.pattern,
-        "attributes": result.model_dump(exclude={"description"}),
-        "analysis_status": "completed",
-        "analyzed_image_sha256": row["image_sha256"],
-        "analysis_model": model,
-        "analyzed_at": datetime.now(timezone.utc).isoformat(),
-        "analysis_error": None,
-    })
+    saved = guarded_update(
+        db,
+        row,
+        {
+            "description": result.description.strip(),
+            "color": ", ".join(result.colors) or None,
+            "pattern": result.pattern,
+            "attributes": result.model_dump(exclude={"description"}),
+            "analysis_status": "completed",
+            "analyzed_image_sha256": row["image_sha256"],
+            "analysis_model": model,
+            "analyzed_at": datetime.now(timezone.utc).isoformat(),
+            "analysis_error": None,
+        },
+    )
     if not saved.data:
         raise RuntimeError("Record changed or update was denied; no result saved")
 
@@ -108,10 +131,18 @@ def process_one(db, ai, row: dict, model: str) -> None:
 def iter_rows(db, user_id: str):
     offset = 0
     while True:
-        rows = (db.table("clothes").select(
-            "id,user_id,image_bucket,image_path,image_sha256,description,"
-            "analysis_status,analyzed_image_sha256,attributes,analysis_model,analyzed_at,analysis_error"
-        ).eq("user_id", user_id).order("id").range(offset, offset + 99).execute().data)
+        rows = (
+            db.table("clothes")
+            .select(
+                "id,user_id,image_bucket,image_path,image_sha256,description,"
+                "analysis_status,analyzed_image_sha256,attributes,analysis_model,analyzed_at,analysis_error"
+            )
+            .eq("user_id", user_id)
+            .order("id")
+            .range(offset, offset + 99)
+            .execute()
+            .data
+        )
         if not rows:
             return
         yield from rows
@@ -124,8 +155,12 @@ def main() -> int:
     parser.add_argument("--user-id", type=UUID, default=os.getenv("IMPORT_USER_ID") or None)
     parser.add_argument("--model", default=os.getenv("OPENAI_VISION_MODEL", "gpt-4.1-mini"))
     parser.add_argument("--limit", type=int, default=0, help="Maximum attempts; 0 means all")
-    parser.add_argument("--dry-run", action="store_true", help="Read DB only; no downloads, AI calls or writes")
-    parser.add_argument("--force", action="store_true", help="Reanalyze completed items too (API charges apply)")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Read DB only; no downloads, AI calls or writes"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Reanalyze completed items too (API charges apply)"
+    )
     args = parser.parse_args()
     if args.user_id is None:
         parser.error("Set IMPORT_USER_ID in .env or supply --user-id")
@@ -146,12 +181,9 @@ def main() -> int:
     deferred = max(0, len(targets) - args.limit) if args.limit else 0
 
     if args.limit:
-        targets = targets[:args.limit]
+        targets = targets[: args.limit]
 
-    print(
-        f"Total={len(rows)}, targets={len(targets)}, "
-        f"already_done={skipped}, deferred={deferred}"
-    )
+    print(f"Total={len(rows)}, targets={len(targets)}, already_done={skipped}, deferred={deferred}")
 
     if not targets:
         print("No images need analysis.")
@@ -188,8 +220,7 @@ def main() -> int:
                             reason = f"ValueError: {exc}"
                         else:
                             reason = (
-                                f"{type(exc).__name__}; "
-                                f"status={getattr(exc, 'status_code', None)}"
+                                f"{type(exc).__name__}; status={getattr(exc, 'status_code', None)}"
                             )
                         tqdm.write(f"FAILED {row['id']}: {reason}")
 
@@ -199,15 +230,10 @@ def main() -> int:
                                 values["analysis_status"] = "failed"
                             guarded_update(db, row, values)
                         except Exception as save_error:
-                            tqdm.write(
-                                "FAILED saving error status: "
-                                f"{type(save_error).__name__}"
-                            )
+                            tqdm.write(f"FAILED saving error status: {type(save_error).__name__}")
 
                 processed += 1
-                progress.set_postfix(
-                    ok=succeeded, failed=failed, refresh=False
-                )
+                progress.set_postfix(ok=succeeded, failed=failed, refresh=False)
                 progress.update(1)
 
         print(
@@ -222,10 +248,7 @@ def main() -> int:
             f"\nInterrupted: processed={processed}/{len(targets)}, "
             f"success={succeeded}, failed={failed}."
         )
-        print(
-            "Saved results remain in Supabase. "
-            "Run again without --force to resume."
-        )
+        print("Saved results remain in Supabase. Run again without --force to resume.")
         return 130
 
     finally:

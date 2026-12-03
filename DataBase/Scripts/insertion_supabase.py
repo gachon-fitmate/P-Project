@@ -11,21 +11,24 @@ Created user
 import argparse
 import hashlib
 import json
-import sys
 import os
-
+import sys
 from pathlib import Path
-from uuid import UUID, NAMESPACE_URL, uuid5
-from PIL import Image
+from uuid import NAMESPACE_URL, UUID, uuid5
+
 from dotenv import load_dotenv
+from PIL import Image
 
 # 프로젝트 루트의 .env 로드
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 CATEGORIES = {"Bottoms": "bottom", "Tops": "top", "Outers": "outer"}
-FORMATS = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"),
-           "WEBP": ("webp", "image/webp")}
+FORMATS = {
+    "JPEG": ("jpg", "image/jpeg"),
+    "PNG": ("png", "image/png"),
+    "WEBP": ("webp", "image/webp"),
+}
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 DEFAULT_ROOT = Path(__file__).resolve().parent / "Original_Data"
 MAX_BYTES = 6 * 1024 * 1024
@@ -64,38 +67,44 @@ def build_record(path: Path, root: Path, user_id: str, bucket: str) -> dict:
 
 
 def upload_one(client, path: Path, record: dict) -> str:
-    existing = client.table("clothes").select("id,image_sha256").eq(
-        "id", record["id"]
-    ).execute().data
+    existing = (
+        client.table("clothes").select("id,image_sha256").eq("id", record["id"]).execute().data
+    )
     if existing:
         if existing[0]["image_sha256"] != record["image_sha256"]:
-            raise ValueError("This source path was already imported with different content; update explicitly")
+            raise ValueError(
+                "This source path was already imported with different content; update explicitly"
+            )
         return "SKIP"
     payload = path.read_bytes()
     if hashlib.sha256(payload).hexdigest() != record["image_sha256"]:
         raise ValueError("Image changed during import; retry")
     client.storage.from_(record["image_bucket"]).upload(
-        path=record["image_path"], file=payload,
+        path=record["image_path"],
+        file=payload,
         file_options={"content-type": record["image_mime_type"], "upsert": "true"},
     )
     # Only insert: preserve any existing user-edited name, state, or storage location.
-    client.table("clothes").upsert(
-        record, on_conflict="id", ignore_duplicates=True
-    ).execute()
+    client.table("clothes").upsert(record, on_conflict="id", ignore_duplicates=True).execute()
     return "OK"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--user-id",type=UUID,default=os.getenv("IMPORT_USER_ID", "").strip() or None,
-    help="옷 소유자 UUID. 생략하면 .env의 IMPORT_USER_ID 사용",)
+    parser.add_argument(
+        "--user-id",
+        type=UUID,
+        default=os.getenv("IMPORT_USER_ID", "").strip() or None,
+        help="옷 소유자 UUID. 생략하면 .env의 IMPORT_USER_ID 사용",
+    )
     parser.add_argument("--bucket", default="clothes-images")
-    parser.add_argument("--dry-run", action="store_true", help="Validate locally without any Supabase calls")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Validate locally without any Supabase calls"
+    )
     args = parser.parse_args()
     if args.user_id is None:
-        parser.error(
-        "--user-id 또는 .env의 IMPORT_USER_ID를 설정해주세요.")
+        parser.error("--user-id 또는 .env의 IMPORT_USER_ID를 설정해주세요.")
 
     root = args.root.resolve()
     missing = [name for name in CATEGORIES if not (root / name).is_dir()]
@@ -119,8 +128,9 @@ def main() -> int:
             print(json.dumps(record, ensure_ascii=False))
         print(f"DRY RUN: valid={len(prepared)}, invalid={errors}; no remote changes")
         return int(errors > 0)
-    
+
     from clients import get_supabase_client
+
     client = get_supabase_client()
     # Check both resources before uploading images.
     client.storage.get_bucket(args.bucket)

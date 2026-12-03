@@ -66,7 +66,9 @@ def _fetch_json(url: str, params: dict[str, str | float | int]) -> dict:
         with urlopen(f"{url}?{urlencode(params)}", timeout=8) as response:
             payload = json.load(response)
     except HTTPError as exc:
-        raise WeatherLookupError(f"Open-Meteo {stage} 요청이 HTTP {exc.code}로 실패했습니다.") from exc
+        raise WeatherLookupError(
+            f"Open-Meteo {stage} 요청이 HTTP {exc.code}로 실패했습니다."
+        ) from exc
     except URLError as exc:
         raise WeatherLookupError(f"Open-Meteo {stage} 연결 실패 ({exc.reason}).") from exc
     except TimeoutError as exc:
