@@ -15,13 +15,29 @@ cd P-Project\ClosetCam
 - 페이지에서: 옷 등록(앞·뒤·옆 3장) → 카메라·26 모델 고르기 → 시작. "녹화"(기본 켜짐)는 카메라 원본 동영상(제 해상도·초당 장수, 5초 조각으로 바로 올림)을 `doorcam_web/<시각>/raw.webm`에, 판정에 쓴 화면을 `rec/`에 저장(폰은 원본을 제 방향으로 저장해서 가로로 들면 원본이 옆으로 누움: 조각마다 화면 각도·보이던 크기를 `raw.json`의 `shape`에 남김), "학습용 장면 저장"을 켜면 `/review`에서 확인할 장면을 모읍니다.
 - 예전 방식(이 PC 카메라를 창으로): `.\run.bat live` (옷장이 왼쪽이면 `.\run.bat live left`, 끝내려면 `q`).
 
+### 라즈베리파이 카메라 (`pi_cam.py`)
+웹 페이지 대신 파이 5의 카메라(IMX662, picamera2)가 서버 PC의 `camweb.py`로 화면을 보냅니다. 판정(모델·DB)은 서버가 하고 파이는 찍어 보내기만 합니다(torch 불필요). 보내는 형식은 웹 페이지와 같아서(`SEQ1` 헤더 + JPEG, 긴 변 960) 서버는 그대로입니다.
+1. 서버 PC: 위처럼 `.\run.bat` → 창의 주소에서 `key=` 뒤 값(`camweb_key.txt`)을 적어 둠. 옷 등록은 웹 페이지에서
+2. 파이(Raspberry Pi OS bookworm, 서버와 같은 공유기):
+```bash
+sudo apt install -y python3-picamera2 python3-opencv python3-websockets
+git clone -b orbbec_doorcam https://github.com/kdh111000/P-Project.git   # LFS 모델은 파이에 필요 없음
+cd P-Project/ClosetCam
+rpicam-hello --list-cameras          # IMX662가 보이는지
+python3 pi_cam.py <서버 IP> <key>     # 옷장이 왼쪽이면 --side left, 끝내려면 Ctrl+C
+```
+- 판정이 파이 화면에 한 줄씩 나옵니다(`19:51:21 입고 · 미등록 · U1 · 0.99`). 같은 판정이 서버의 `events.jsonl`·`/api/events`와 팀 DB에도 갑니다.
+- 받은 화면은 서버 `doorcam_web/<시각>/rec/`에 저장(기본 켜짐, 끄려면 `--no-rec`). 카메라 원본 동영상(`raw.webm`)은 이 방식에선 남지 않습니다.
+- USB 카메라: `--cam 0`. 파이 없이 시험: `python pi_cam.py 127.0.0.1 <key> --cam 영상.mp4`(0.1초마다 한 장, 영상 시각으로 보냄).
+- 모델은 서버에서 고름: 기본은 "현재 사용", 다른 것은 `--model 26s_15_all_60ep`처럼 웹 페이지의 이름. 서버 인증서를 확인하려면 서버의 `camweb_cert/cert.pem`을 파이에 복사해 `--cert cert.pem`.
+
 ### 다른 PC로 그대로 옮기기
 GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용자 영상으로 학습한 26(8차), 등록 옷 사진, 녹화, 확인한 학습 장면은 올리지 않으니 USB로 옮깁니다.
 1. 지금 PC의 작업 폴더에서 `pack_local.bat` → `fitmate_local.tar`(models·registered·db_cache·doorcam_web·collect·yolo\raw\data·camweb_key.txt 중 있는 것)
 2. 새 PC: 위 "바로 실행"의 clone 후, `ClosetCam` 폴더에 tar를 두고 `tar -xf fitmate_local.tar` → `.\run.bat`
 3. 팀 DB를 쓰면 환경변수 3개(아래 "팀 DB 연결")를 새 PC에도 넣습니다.
 
-`models\held.pt`가 있으면 그것(이 PC 옷장 장면으로 미세 학습한 26)을, 없으면 `match\held.pt`(6차, 공개판)를 씁니다. `finetune.py final <이름>`으로 만든 판을 쓰려면 `models\held.pt`로 복사합니다.
+`models\held.pt`가 있으면 그것을, 없으면 `match\held.pt`(14차: 옷장 장면으로 미세 학습한 26, 12-03부터 GitHub에도 있음)를 씁니다. `finetune.py final <이름>`으로 만든 판을 쓰려면 `models\held.pt`로 복사합니다.
 
 가상환경의 파이썬으로 직접 실행할 수도 있습니다.
 ```powershell
@@ -67,6 +83,7 @@ GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용
 | `synth_df2.py` | 빈 장면에 DeepFashion2 옷 합성(`datasets/deepfashion2/crops` 필요, 비상업·배포 금지) |
 | `finetune.py` | 확인한 장면으로 26 미세 학습(`test` / `final <이름>`), CPU. `collect/synth_base` 필요 |
 | `pack_local.bat` | GitHub에 없는 이 PC 자료를 `fitmate_local.tar`로 묶음 |
+| `pi_cam.py` | 라즈베리파이 카메라 → `camweb.py`(웹 페이지 대신, 같은 `/ws` 형식) |
 
 ### 조각 전처리와 비교 (자세히)
 1. **조각 모으기** (`live.py` `Events`): 서버가 받는 화면(가로 960)에서 26이 확신도 0.35 이상으로 찾은 "옷" 상자를 프레임마다 이어 한 번의 움직임으로 묶음(0.7 이상인 프레임이 한 번은 있어야 하고 최소 5프레임). 상자 영역을 여백 없이 그대로 자름(배경은 남김). 얼굴을 옷으로 잡은 상자는 포즈 모델로 미리 뺌
