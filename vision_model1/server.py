@@ -19,6 +19,7 @@ import base64
 import datetime
 import io
 import ipaddress
+from functools import partial
 import json
 import socket
 import time
@@ -40,7 +41,7 @@ CERT_DIR = ROOT / "certs"
 # 화면에 보여 줄 속성 이름
 ATTRIBUTE_LABELS = {
     "clothing_type": "세부 종류", "colors": "색", "pattern": "무늬", "sleeve_length": "소매",
-    "garment_length": "길이", "apparent_fit": "핏", "description": "설명",
+    "garment_length": "길이", "description": "설명",
 }
 
 
@@ -112,7 +113,7 @@ def state_message(state, size, session):
     }
 
 
-def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=config.LLM_BACKEND,
+def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=config.LLM_BACKEND, category_by=None,
                db_client=None, save_raw=None, save_crop=None):
     app = FastAPI()
     lock = asyncio.Lock()   # 모델이 하나라 프레임은 한 번에 하나씩 처리한다
@@ -121,21 +122,39 @@ def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=conf
     def index():
         return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
+    def on_views(session, seen):
+        """LLM이 읽은 사진별 방향으로 세션을 바로잡고, 무슨 일이 있었는지 남긴다."""
+        outcome = session.apply_views(seen)
+        if outcome != "ok":
+            print("[llm] " + {"swapped": "앞뒤가 바뀌어 찍혀 순서를 바로잡았습니다",
+                              "retake": "같은 면이 두 번 찍혀 한 면을 다시 찍습니다"}[outcome])
+        return outcome
+
     async def finish(sock, session):
-        """촬영이 끝난 뒤의 처리. 오래 걸리는 단계는 시작하기 전에 화면에 진행 문구를 먼저 보낸다."""
+        """촬영이 끝난 뒤의 처리. 오래 걸리는 단계는 시작하기 전에 화면에 진행 문구를 먼저 보낸다.
+
+        같은 면이 두 번 찍혀 다시 찍어야 하면 False 를 돌려준다.
+        """
         result = {"type": "result", "category": config.KOREAN.get(session.category),
-                  "photos": [[config.KOREAN[r.view], thumbnail(r.image)] for r in session.results],
                   "attributes": [], "registered": None, "errors": []}
         print("저장된 방향: " + ", ".join(config.KOREAN[r.view] for r in session.results)
               + (f" / 종류: {result['category']}" if result["category"] else ""))
+        category = session.category   # 분류 모델의 답. LLM을 쓰면 LLM의 답으로 바꾼다
 
         if use_llm:
-            from vision.llm import extract_attributes
+            from vision.llm import analyze_garment, category_source
             await sock.send_json({"type": "busy", "message": "속성을 추출하는 중입니다"})
             try:
                 began = time.perf_counter()
-                attrs = await run_in_threadpool(extract_attributes, session.results, llm_backend)
+                attrs = await run_in_threadpool(analyze_garment, session.results, llm_backend, category_by,
+                                                partial(on_views, session) if config.LLM_CHECK_VIEWS else None)
+                if attrs is None:
+                    return False
                 print(f"[llm] {config.LLM_BACKENDS[llm_backend]['model']} / {time.perf_counter() - began:.1f}초")
+                category = attrs["category"]
+                result["category"] = config.KOREAN[category]
+                print(f"[llm] 종류: {result['category']} (정한 쪽: {category_source(llm_backend, category_by)}"
+                      f" / 분류 모델의 답: {config.KOREAN.get(session.category, '없음')})")
                 result["attributes"] = [[key, label, attrs[key]]
                                         for key, label in ATTRIBUTE_LABELS.items() if attrs.get(key)]
             except Exception as e:
@@ -146,14 +165,18 @@ def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=conf
             from vision.db import register_garment
             await sock.send_json({"type": "busy", "message": "옷장에 등록하는 중입니다"})
             try:
-                row = await run_in_threadpool(register_garment, session.results, None, db_client)
+                row = await run_in_threadpool(register_garment, session.results,
+                                              client=db_client, category=category)
                 print(f"[db] 등록 완료: {row['name']} (id {row['id']})")
                 result["registered"] = row["name"]
             except Exception as e:
                 print(f"[db] 등록 실패: {e}")
                 result["errors"].append("옷장에 등록하지 못했습니다")
 
+        # 사진은 LLM이 앞뒤를 바로잡은 뒤의 순서로 보낸다
+        result["photos"] = [[config.KOREAN[r.view], thumbnail(r.image)] for r in session.results]
         await sock.send_json(result)
+        return True
 
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
@@ -191,8 +214,7 @@ def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=conf
 
                 await sock.send_json(state_message(state, frame.size, session))
                 if session.done and not finished:
-                    finished = True
-                    await finish(sock, session)
+                    finished = await finish(sock, session)
         except WebSocketDisconnect:
             pass
 
@@ -209,6 +231,9 @@ def main():
     p.add_argument("--llm", action="store_true", help="촬영이 끝나면 LLM으로 속성을 추출한다")
     p.add_argument("--llm-backend", choices=list(config.LLM_BACKENDS), default=None,
                    help="속성 추출에 쓸 LLM. 주면 --llm 도 켜진다 (기본: config.LLM_BACKEND)")
+    p.add_argument("--category", choices=list(config.CATEGORY_SOURCES), default=None,
+                   help="종류(상의/하의/외투)를 정하는 쪽. 속성 추출은 그대로다. 주면 --llm 도 켜진다 "
+                        "(기본: 속성을 추출하는 LLM이 함께 정한다)")
     p.add_argument("--db", action="store_true", help="촬영이 끝나면 팀 DB에 등록한다")
     p.add_argument("--no-guide", action="store_true", help="안내선 없이 화면 전체에서 옷을 찾는다")
     args = p.parse_args()
@@ -224,10 +249,18 @@ def main():
 
     from vision.pipeline import Pipeline
 
-    use_llm = args.llm or args.llm_backend is not None
+    use_llm = args.llm or args.llm_backend is not None or args.category is not None
+    if use_llm:
+        # 소형 모델을 쓰는 구성이면 미리 올려 둔다. Ollama가 꺼져 있는 것도 여기서 알 수 있다
+        from vision import llm
+        try:
+            llm.warm_up(args.llm_backend or config.LLM_BACKEND, args.category)
+        except OSError as e:
+            raise SystemExit(f"소형 모델을 불러올 수 없습니다. Ollama가 켜져 있는지 확인하세요: {e}")
+
     app = create_app(
         Pipeline(args.weights), guide=None if args.no_guide else config.GUIDE_BOX,
-        use_llm=use_llm, llm_backend=args.llm_backend or config.LLM_BACKEND,
+        use_llm=use_llm, llm_backend=args.llm_backend or config.LLM_BACKEND, category_by=args.category,
         db_client=db_client, save_raw=args.save_raw, save_crop=args.save_crop,
     )
 

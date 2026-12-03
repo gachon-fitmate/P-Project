@@ -86,15 +86,17 @@ def build_record(payload, size, category, name, user_id):
     }
 
 
-def register_garment(results, name=None, client=None, user_id=None):
+def register_garment(results, name=None, client=None, user_id=None, category=None):
     """옷 한 벌의 처리 결과를 DB에 등록하고, 저장한 한 줄을 돌려준다.
 
     name 을 주지 않으면 '<종류>-<등록 시각>' 으로 붙인다. 같은 이름으로 다시 등록할 수는 없다.
+    category 를 주지 않으면 분류 모델의 결과를 쓴다. LLM이 정한 종류로 등록할 때 넘긴다.
     """
-    category = merge_category(results)
+    category = category or merge_category(results)
     if category not in config.CATEGORIES:
         # 표의 category 칸은 비워 둘 수 없다
-        raise ValueError("옷의 종류가 정해지지 않아 등록할 수 없습니다. weights/category.pt 가 필요합니다.")
+        raise ValueError("옷의 종류가 정해지지 않아 등록할 수 없습니다. "
+                         "weights/category.pt 를 두거나 --llm 으로 종류를 정해야 합니다.")
 
     image = front_image(results)
     payload = _to_png(image)

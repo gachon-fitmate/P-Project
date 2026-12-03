@@ -20,7 +20,7 @@ from pathlib import Path
 from . import config
 from .crop import crop_garment
 from .dataset import load_image
-from .detect import check_ready, iou
+from .detect import iou, pick_ready
 from .pipeline import Result, merge_category
 
 PROMPTS = {view: f"옷의 {config.KOREAN[view]}을 보여주세요" for view in config.VIEWS}
@@ -67,14 +67,16 @@ class RegistrationSession:
     입고 있는 옷이 등록되는 것을 막기 위해서다.
     가중치 파일이 없는 분류 단계는 건너뛴다. check_view, use_category 로 직접 끌 수도 있다.
     guide 는 안내선 위치(화면 대비 비율)이고, None 이면 안내선 없이 화면 전체에서 옷을 찾는다.
+    세로로 긴 프레임이 들어오면 guide_portrait 를 대신 쓴다.
     clock 은 테스트에서 시간을 직접 넘기기 위한 인자다.
     """
 
     def __init__(self, pipeline, views=config.VIEWS, check_view=True, use_category=True,
-                 guide=config.GUIDE_BOX, clock=time.monotonic):
+                 guide=config.GUIDE_BOX, guide_portrait=config.GUIDE_BOX_PORTRAIT, clock=time.monotonic):
         self.pipeline = pipeline
         self.views = list(views)
         self.guide = guide
+        self.guide_portrait = guide_portrait
         self.check_view = check_view and pipeline.has("view")
         self.use_category = use_category and pipeline.has("category")
         self._clock = clock
@@ -92,10 +94,15 @@ class RegistrationSession:
         self._last_box = None    # 직전에 저장한 사진의 박스
         self._away_since = None
         self._guide_px = None    # 마지막 프레임 기준 안내선 좌표
+        self._latest = None      # 방금 저장한 사진의 위치 (results, frames 의 인덱스)
+        self._retakes = 0        # 같은 면이 찍혀 다시 찍은 횟수
+        self._notice = ""        # 다시 찍는 이유. 다음 장이 저장될 때까지 안내에 붙인다
 
     @property
     def target(self):
-        return self.views[len(self.results)] if len(self.results) < len(self.views) else None
+        """아직 찍지 않은 방향 중 첫 번째. 다 찍었으면 None."""
+        captured = {r.view for r in self.results}
+        return next((v for v in self.views if v not in captured), None)
 
     @property
     def done(self):
@@ -122,7 +129,8 @@ class RegistrationSession:
         """
         if self.guide is None:
             return img, None, (0, 0)
-        self._guide_px = _to_pixels(self.guide, img.size)
+        portrait = img.height > img.width and self.guide_portrait
+        self._guide_px = _to_pixels(self.guide_portrait if portrait else self.guide, img.size)
         region = _expand(self._guide_px, img.size, config.GUIDE_SEARCH_PAD)
         return img.crop(region), _shift(self._guide_px, -region[0], -region[1]), region[:2]
 
@@ -155,8 +163,7 @@ class RegistrationSession:
         prompt = PROMPTS[target]
         now = self._clock()
 
-        det = self.pipeline.detector.detect_one(area)
-        ready, reason = check_ready(det, area.size, guide=guide)
+        det, ready, reason = pick_ready(self.pipeline.detector.detect(area), area.size, guide)
         box = _shift(det.box, dx, dy) if det else None
 
         # 시작 직후와 저장 직후에는 받지 않는다. 옷을 들어 올리거나 뒤집을 시간이다.
@@ -164,7 +171,7 @@ class RegistrationSession:
             self._watch_movement(det, ready, now)
         if now < self._resume_at or not self._moved:
             self._ready_since = None
-            hint = "옷을 뒤집어 주세요" if self.results else "옷을 네모 안에 펼쳐 들어 주세요"
+            hint = self._notice or ("옷을 뒤집어 주세요" if self.results else "옷을 네모 안에 펼쳐 들어 주세요")
             return self._state("waiting", prompt, hint=hint, box=box)
 
         if not ready:
@@ -194,10 +201,12 @@ class RegistrationSession:
                 return self._state("wrong_view", f"{config.KOREAN[seen]}으로 보입니다. {prompt}", box=box)
 
         # 방향 라벨은 모델 예측이 아니라 안내한 순서를 따른다. 예측 확률은 view_scores 에 남긴다
-        self._rejects = 0
-        self.results.append(Result(image=crop, ready=True, reason="ok", view=target,
-                                   view_scores=scores, box=box, conf=det.conf))
-        self.frames.append(img)
+        # results 는 늘 views 순서(앞면, 뒷면)로 둔다. 한 면만 다시 찍을 때는 중간에 끼워 넣는다
+        self._rejects, self._notice = 0, ""
+        self._latest = sum(self.views.index(r.view) < self.views.index(target) for r in self.results)
+        self.results.insert(self._latest, Result(image=crop, ready=True, reason="ok", view=target,
+                                                 view_scores=scores, box=box, conf=det.conf))
+        self.frames.insert(self._latest, img)
         self._resume_at = now + config.CAPTURE_COOLDOWN
         self._moved, self._last_box, self._away_since = False, det.box, None
 
@@ -212,15 +221,48 @@ class RegistrationSession:
         원본 프레임은 <raw_dir>/<방향>/ 아래에 둔다. 학습 데이터 폴더 구조와 같아서
         옷마다 폴더를 바꿔 가며 찍으면 그대로 학습에 쓸 수 있다.
         """
-        result, stamp = self.results[-1], time.strftime("%Y%m%d_%H%M%S")
+        result, stamp = self.results[self._latest], time.strftime("%Y%m%d_%H%M%S")
         if raw_dir:
             out = Path(raw_dir) / result.view
             out.mkdir(parents=True, exist_ok=True)
-            self.frames[-1].save(out / f"{stamp}.jpg", quality=95)
+            self.frames[self._latest].save(out / f"{stamp}.jpg", quality=95)
         if crop_dir:
             out = Path(crop_dir)
             out.mkdir(parents=True, exist_ok=True)
             result.image.save(out / f"{stamp}_{result.view}.jpg", quality=95)
+
+    def apply_views(self, seen):
+        """사진에서 읽어 낸 방향으로 결과를 바로잡는다. 두 장을 다 찍은 뒤에 부른다.
+
+        seen 은 results 순서대로 그 사진에 실제로 보이는 방향이고, 알 수 없으면 None 이다.
+        앞뒤가 바뀌어 찍혔으면 순서만 바꾸고 "swapped" 를 돌려준다. 같은 면이 두 번 찍혔으면
+        한 장만 남기고 빠진 방향을 다시 찍는 상태로 돌아가 "retake" 를 돌려준다. 그 밖에는 "ok".
+        """
+        if not len(self.views) == len(self.results) == len(seen) == 2:
+            return "ok"
+        first, second = self.views
+        a, b = seen
+
+        if a and a == b:
+            if self._retakes >= config.VIEW_MAX_RETAKES:
+                return "ok"
+            self._retakes += 1
+            # 리스트를 새로 만들지 않고 그 자리에서 고친다. 호출한 쪽이 같은 리스트를 들고 있다
+            del self.results[1:], self.frames[1:]
+            self.results[0].view = a
+            self.category = None
+            self._notice = f"{config.KOREAN[a]}이 두 번 찍혔습니다. 옷을 뒤집어 주세요"
+            self._ready_since = None
+            self._resume_at = self._clock() + config.CAPTURE_COOLDOWN
+            return "retake"
+
+        if a == second or b == first:
+            self.results.reverse()
+            self.frames.reverse()
+            for result, view in zip(self.results, self.views):
+                result.view = view
+            return "swapped"
+        return "ok"
 
     def _classify(self):
         """모은 사진 전체로 종류를 정한다. 한 벌이므로 모든 사진에 같은 종류를 기록한다."""
