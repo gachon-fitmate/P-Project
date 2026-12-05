@@ -160,6 +160,16 @@ GET https://<이 PC 주소>:8000/api/detections?key=...&since=<마지막 time>&s
 | `camera`, `start_seq`, `end_seq` | 어느 카메라(`door`)의 몇 번 프레임에서 시작해 몇 번에서 끝났는지. 번호는 보내는 쪽(지금 웹 페이지, 실제로는 라즈베리파이)이 매김 |
 | `gap` | 동작 사이에 오는 길에 빠진 프레임이 있었는지(있으면 그 판정은 덜 믿을 만함) |
 
+**칸 줄** (`"type": "칸"`, 파이 내부 카메라와 함께 쓸 때 `live.py --url`): 판정 몇 초~1분 뒤, 내부 카메라와 시각으로 짝지은 결과가 한 줄 더 옵니다. 미등록 옷이 몇 번 칸에 걸렸는지는 `result`가 `미등록`인 입고 칸 줄로 압니다(등록 옷은 DB `clothes.storage_location`에도 들어감).
+
+| 칸 | 뜻 |
+|---|---|
+| `time` | 짝을 지은 시각(`since`로 받기 위해. 입출고 시각은 `move_time`) |
+| `action`, `result`, `garment`, `db_id`, `crop` | 짝지어진 판정의 것. 문 카메라 판정 없이 내부 카메라만 본 것이면 `result`·`garment`가 null |
+| `slot` | 옷이 걸린(입고)/빠진(출고) 칸 1~8. 짝이 없으면 null |
+| `hanger_time`, `hanger_state` | 내부 카메라가 본 시각, 옷걸이 상태(`with_clothes` 등) |
+| `move_time` | 입고는 끝난, 출고는 시작한 시각 |
+
 ```json
 {"time": "2026-11-29T15:02:11.420+09:00", "start": "2026-11-29T15:02:09.900+09:00", "session": "20261129-150130-112233", "model": "held",
  "action": "out", "result": "등록", "garment": "top-03", "db_id": "3ad4…", "p": 0.91, "candidates": [], "twin": null,

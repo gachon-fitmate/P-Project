@@ -85,7 +85,7 @@ python live.py --url "http://fitmate-pi.local:8090/stream?key=<파이가 알려 
 
 팀 DB는 저장소 맨 위 `.env`(GitHub에 없음, 팀원에게 받음)의 `SUPABASE_URL`·`SUPABASE_KEY`·`IMPORT_USER_ID`를 `live.py`·`camweb.py`가 시작할 때 읽어 연결합니다. DB를 건드리지 않고 시험하려면 PowerShell에서 `$env:FITMATE_NO_DB=1`을 먼저 실행합니다.
 
-창에 상자와 판정이 나옵니다(`q`로 끝, 창 없이: `--no-window`). key는 파이의 `~/fitmate/pi_stream_key.txt`(처음 실행 때 만들어짐, GitHub에 올리지 않음). 이 방식에는 문 센서로 카메라를 끄는 기능이 없습니다(계속 보냄). 내부 카메라는 `run_all.sh`처럼 파이에서 따로 돌립니다.
+창에 상자와 판정이 나옵니다(`q`로 끝, 창 없이: `--no-window`). key는 파이의 `~/fitmate/pi_stream_key.txt`(처음 실행 때 만들어짐, GitHub에 올리지 않음). `run_all.sh stream`은 `--door 18`로 띄워 문이 열려 있을 때만 화면을 보냅니다. 문을 열어 둔 채 가 버리면(또는 센서가 빠지면) 화면에 60초 동안 움직임이 없을 때 멈췄다가 움직이면 바로 다시 보내고(`--still`), 로그(`pi_stream.log`)에 10분마다 "문이 N분째 열려 있음"을 남깁니다. 멈춘 동안은 1초에 한 번 검은 화면을 보내 PC 연결이 끊기지 않고 마지막 동작도 마무리됩니다. 문이 닫혀도 카메라는 끄지 않고 받아 버리기만 합니다(12-04 측정: CPU 약 1%, 온도 변화 없음). 껐다 켜면 첫 장까지 0.7초가 걸려 문을 열자마자 꺼내는 장면을 놓칠 수 있어서이고, 지금은 열림 후 약 0.2초면 보냅니다. 내부 카메라는 `run_all.sh`처럼 파이에서 따로 돌립니다.
 
 ## ESP32 (옷장 LED)
 

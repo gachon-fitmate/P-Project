@@ -1,0 +1,108 @@
+"""The inside camera (incam/, jy_incam's pi_incam: same models, slots and door switch) -> one JSON line per hanger event,
+with the time it happened, for pairing with the door camera (pair.py):
+  {"t": unix time it happened (this Pi's clock), "slot": 1-8, "dir": ..., "state": ...}
+  dir "in":  a hanger hung up (state: with_clothes / empty_hanger / unknown, as hanger_pi.py says)
+      "out": a hanger taken off ("was": what it last held, with_clothes / empty_hanger / null)
+      "on":  clothes put on a hanger already there;  "off": clothes taken off one, the hanger left
+hanger_pi.py prints arrivals only, no time (the moment it is sure, ~2 s later), and classifies a hanger only as it arrives;
+here every hanger in place is classified again every CHECK s, and a change that holds SURE looks in a row counts (a hand
+in front of it for a moment does not). Run from ~/fitmate (run_all.sh does):
+  venv/bin/python -u incam_events.py [--config incam/hanger_pi.json]"""
+import argparse
+import json
+import signal
+import sys
+import time
+from contextlib import redirect_stdout
+from pathlib import Path
+from threading import Event
+
+INCAM = Path(__file__).resolve().parent / "incam"
+EMPTY, LOADED = "empty_hanger", "with_clothes"  # incam/hanger_runtime.py's states (imported there only in main: tests run without it)
+CHECK, SURE = 1., 3  # s between looks at the hangers in place; looks in a row a new state must hold
+
+
+class Clothes:
+    """what each hanger in place holds -> "on"/"off" events. watcher: the HomeWatcher (which slots hold a settled hanger);
+    look(frame): [{"slot_id", "state"}] for every slot (analyze_slots: the hook detector + the state classifier)"""
+
+    def __init__(self, watcher, look=None):
+        self.watcher, self.known, self.seen, self.last = watcher, {}, {}, -CHECK
+        if look is None:
+            from hanger_runtime import analyze_slots
+            look = lambda f: analyze_slots(watcher.analyzer, f)[0]  # noqa: E731
+        self.look = look
+
+    def hanger(self, x):
+        """a hanger came / went (the watcher's transition) -> its extra fields"""
+        if x.direction == "in":
+            self.known[x.slot_id] = x.state if x.state in (EMPTY, LOADED) else None
+            return {}
+        self.seen.pop(x.slot_id, None)
+        return {"was": self.known.pop(x.slot_id, None)}
+
+    def __call__(self, frame, t):
+        """-> [(slot, "on"/"off", state, since)], looking at most every CHECK s"""
+        if t - self.last < CHECK:
+            return []
+        self.last, out = t, []
+        for r in self.look(frame):
+            i, now = r["slot_id"], r["state"]
+            home = self.watcher.homes[i]
+            if not home.occupied or home.present_since is not None or now not in (EMPTY, LOADED):
+                continue  # no settled hanger, or a hand / unsure look: no evidence either way
+            if self.known.get(i) is None:  # a hanger there since the start: what it holds now is where it begins
+                self.known[i] = now
+            elif now == self.known[i]:
+                self.seen.pop(i, None)
+            else:
+                state, since, n = self.seen.get(i, (now, t, 0))
+                self.seen[i] = (now, since, n + 1) if state == now else (now, t, 1)
+                if self.seen[i][2] >= SURE:
+                    self.known[i] = now
+                    out.append((i, "on" if now == LOADED else "off", now, self.seen.pop(i)[1]))
+        return out
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", type=Path, default=INCAM / "hanger_pi.json")
+    a = p.parse_args()
+    sys.path.insert(0, str(INCAM))
+    import hanger_pi
+    from door_sensor import open_door_reader
+    from hanger_runtime import HangerModels, HomeWatcher
+    stop, out = Event(), sys.stdout
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    s = hanger_pi.load_settings(a.config.resolve(), stdout_only=True)
+
+    def say(t, slot, way, state, **more):
+        out.write(json.dumps({"t": round(t, 3), "slot": slot, "dir": way, "state": state, **more}) + "\n")
+        out.flush()
+
+    with redirect_stdout(sys.stderr):  # the models' own prints: not events
+        watcher = HomeWatcher(HangerModels(**s.model_options), hook_seconds=s.arrival_seconds, state_confirm_frames=s.state_confirm_frames)
+        clothes = Clothes(watcher)  # kept across door cycles: with the door shut nothing on the rail changes
+        with open_door_reader(s.door, s.folder) as door, hanger_pi.open_camera(s.camera) as read:
+            print("옷장 홈 1~8번 감시를 시작합니다 (옷걸이 걸림·빠짐, 옷 걸림·빠짐, 시각 포함).", file=sys.stderr, flush=True)
+            was_open = False
+            while not stop.is_set():
+                if not door():
+                    was_open = False
+                    stop.wait(.1)
+                    continue
+                if not was_open:  # as hanger_pi.py: each opening starts from the hangers there now
+                    was_open = True
+                    watcher.reset()
+                frame = read()
+                now = time.monotonic()
+                clock = time.time() - now  # monotonic -> unix: when it happened, not when the watcher was sure
+                for x in watcher.observe_frame(frame, now)[1]:
+                    say(clock + x.observed_since, x.slot_id, x.direction, x.state, **clothes.hanger(x))
+                for slot, way, state, since in clothes(frame, now):
+                    say(clock + since, slot, way, state)
+
+
+if __name__ == "__main__":
+    main()
