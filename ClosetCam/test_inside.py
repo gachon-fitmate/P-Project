@@ -25,12 +25,17 @@ def test_inside():
     try:
         p, got, stop = pair.Pair(before=2, after=4, slack=1), [], threading.Event()
         said = live.paired(d)
-        threading.Thread(target=live.inside_camera, args=(url, p, lambda a, b: (got.append((a, b)), said(a, b)), stop), daemon=True).start()
+        look = lambda f: [{"slot_id": 1, "state": "with_clothes", "score": .9, "reason": None, "size": list(f.shape[:2])}]  # noqa: E731
+        threading.Thread(target=live.inside_camera, args=(url, p, lambda a, b: (got.append((a, b)), said(a, b)), stop,
+                                                          live.rail(d, look)), daemon=True).start()
         time.sleep(1.5)  # first answer: the old line (t=1) is before this run and never comes
         now = time.time()
         p.move("in", now - 2, now, item="U1", kind="미등록", crop="track/a.jpg")
-        with log.open("a", encoding="utf-8") as f:  # hung 1 s after the door, on the Pi's clock
+        (d / "snap").mkdir()
+        live.cv2.imwrite(str(d / "snap" / "20261205-090003.jpg"), live.np.zeros((72, 128, 3), live.np.uint8))
+        with log.open("a", encoding="utf-8") as f:  # hung 1 s after the door, on the Pi's clock; then the door shut: a photo
             f.write(f'09:00:02 {json.dumps({"t": now + 1 + 100, "slot": 3, "dir": "in", "state": "with_clothes"})}\n')
+            f.write(f'09:00:03 {json.dumps({"t": now + 2 + 100, "slot": None, "dir": "snap", "state": None, "photo": "20261205-090003.jpg"})}\n')
         for _ in range(80):
             if any(a for a, _ in got):
                 break
@@ -41,8 +46,18 @@ def test_inside():
         assert not any(b for _, b in got)  # slot 8 from before the run is no leftover
         v = json.loads((d / "pairs.jsonl").read_text(encoding="utf-8"))
         assert v["slot"] == 3 and v["garment"] == "U1" and v["db"] == []
-        e = json.loads(live.EVENTS.read_text(encoding="utf-8"))  # what the UI reads (/api/events): unregistered U1 on slot 3
+        ev = [json.loads(l) for l in live.EVENTS.read_text(encoding="utf-8").splitlines()]
+        e = next(x for x in ev if x["type"] == "칸")  # what the UI reads (/api/events): unregistered U1 on slot 3
         assert (e["type"], e["result"], e["garment"], e["slot"]) == ("칸", "미등록", "U1", 3) and e["time"] > e["move_time"], e
+        r = next(x for x in ev if x["type"] == "칸 전체")  # the photo after the door shut, fetched and read on this PC
+        assert r["slots"][0]["state"] == "with_clothes" and r["slots"][0]["size"] == [72, 128], r
+        assert r["photo"].endswith("snap/20261205-090003.jpg") and (d / "snap" / "20261205-090003.jpg").exists()
+        for bad in ("../incam.log", "..%2Fsnap%2F20261205-090003.jpg", "x.jpg"):  # photos only, by bare name
+            try:
+                live.urllib.request.urlopen(url.replace("/incam?", "/incam/snap?") + "&name=" + bad, timeout=3)
+                raise AssertionError(bad)
+            except live.urllib.error.HTTPError as x:
+                assert x.code == 404
         # the stream's key guards this too
         try:
             live.urllib.request.urlopen(url.replace("key=k", "key=x"), timeout=3)

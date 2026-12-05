@@ -45,7 +45,7 @@ GPIO 줄은 한 프로그램만 잡을 수 있습니다. 카메라 2대를 각�
 | 카메라 | 장치 | 프로그램 |
 |---|---|---|
 | 문(외부) USB 1080p | `/dev/video2` | `pi_cam.py --cam 2 --door 18` → 서버 camweb(판정은 서버) |
-| 내부 USB 720p | `/dev/video0` | `incam/hanger_pi.py --stdout-only` (`jy_incam` 브랜치 `pi_incam/` 복사본, 파이에서 판정) |
+| 내부 USB 720p | `/dev/video0` | `incam_events.py`: `incam/`(`jy_incam` 브랜치 `pi_incam/` 복사본) 모델로 파이에서 칸 1~8 옷걸이·옷 걸림/빠짐 판정(시각 포함). 문 닫히고 3초 뒤 사진 1장 → `logs/snap/`, 서버가 `/incam/snap`으로 받아 8칸 판정 |
 
 문 센서(GPIO18)는 `pi_cam.py`가 잡고, `hanger_pi.py`는 `pinctrl`로 읽기만 해서 둘이 같은 문을 봅니다. `pi_cam.py`는 와이파이가 끊기거나 서버가 다시 켜지면 2초(최대 30초) 간격으로 다시 붙습니다(다시 붙으면 서버에선 새 세션).
 

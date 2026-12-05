@@ -140,7 +140,7 @@ def event(out, held, action, start, end, crop, e=None, **more):
 def served(out, crop):
     """a crop's path as /api/crop takes it"""
     c = Path(out) / crop
-    return c.relative_to(ROOT).as_posix() if c.is_relative_to(ROOT) else str(c)
+    return (c.relative_to(ROOT) if c.is_relative_to(ROOT) else c).as_posix()
 
 
 def log(v):
@@ -293,9 +293,10 @@ class Camera(threading.Thread):
             self.join(2)
 
 
-def inside_camera(url, p, said, stop):
+def inside_camera(url, p, said, stop, seen=None):
     """the Pi's inside camera (pi/pi_stream.py /incam: hangers on/off rail slots 1-8) -> p (pair.Pair), each event's time
-    turned into this PC's clock (the Pi says its own time with every answer); every second p settles -> said(move, hanger)"""
+    turned into this PC's clock (the Pi says its own time with every answer); every second p settles -> said(move, hanger).
+    Its photo 3 s after the door shut -> seen(jpg, time, name)"""
     after, off, down = None, None, False
     while not stop.wait(1):
         try:
@@ -309,7 +310,15 @@ def inside_camera(url, p, said, stop):
             if after is None:
                 after = d["now"]  # from now on: a hanger from before this run has no move here to pair with
             for e in d["events"]:
-                p.hanger(e["t"] + off, e["slot"], e["dir"], e.get("state"), e.get("was"))
+                if e["dir"] != "snap":
+                    p.hanger(e["t"] + off, e["slot"], e["dir"], e.get("state"), e.get("was"))
+                elif seen:
+                    with urllib.request.urlopen(url.replace("/incam?", "/incam/snap?", 1) + f"&name={e['photo']}", timeout=10) as r:
+                        jpg = r.read()
+                    try:
+                        seen(jpg, e["t"] + off, e["photo"])
+                    except Exception as x:  # the photo is kept; the pairing goes on
+                        print("옷장 사진 분석 실패:", type(x).__name__, x, flush=True)
                 after = max(after, e["t"])
             if down:
                 print(f"{time.strftime('%H:%M:%S')} 내부 카메라 다시 연결", flush=True)
@@ -322,6 +331,35 @@ def inside_camera(url, p, said, stop):
             said(*p.settle(time.time()))
         except Exception as x:  # one bad event must not end the pairing for the rest of the run
             print("짝맞추기 실패:", type(x).__name__, x, flush=True)
+
+
+RAIL = ROOT / "models" / "incam"  # the inside camera's models and slots, as on the Pi (README: 내부 카메라 사진)
+RAIL_SAY = {"with_clothes": "옷", "empty_hanger": "빈 옷걸이", "no_hook_detected": "없음", "unknown": "?"}
+
+
+@lru_cache(1)
+def rail_models():
+    """-> look(frame): [{"slot_id", "state", "score", "reason"}] for slots 1-8, jy_incam's models (check_hanger_state.py)"""
+    from contextlib import redirect_stdout
+    sys.path.insert(0, str(RAIL))
+    from hanger_runtime import HangerModels, analyze_slots, read_config, read_model_options
+    with redirect_stdout(sys.stderr):
+        m = HangerModels(**read_model_options(read_config(RAIL / "hanger_pi.json"), RAIL))
+    return lambda f: analyze_slots(m, f)[0]
+
+
+def rail(out, look=None):
+    """-> seen(jpg, t, name): the inside camera's photo after the door shut -> <out>/snap/, all 8 slots -> events.jsonl"""
+    def seen(jpg, t, name):
+        d = Path(out) / "snap"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(jpg)
+        slots = (look or rail_models())(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR))
+        print(f"옷장 사진 {time.strftime('%H:%M:%S', time.localtime(t))}: "
+              + ", ".join(f"{x['slot_id']} {RAIL_SAY.get(x['state'], x['state'])}" for x in slots), flush=True)
+        return log({"time": stamp(time.time()), "type": "칸 전체", "photo_time": stamp(t), "photo": served(out, f"snap/{name}"),
+                    "slots": slots})
+    return seen
 
 
 def paired(out):
@@ -467,7 +505,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
     w.start()
     if incam:
         Path(out).mkdir(parents=True, exist_ok=True)
-        ins = threading.Thread(target=inside_camera, args=(incam, hang, said, quit_), daemon=True)
+        ins = threading.Thread(target=inside_camera, args=(incam, hang, said, quit_, rail(out)), daemon=True)
         ins.start()
     Path(out).mkdir(parents=True, exist_ok=True)
     boxes = (Path(out) / "dets.jsonl").open("a", encoding="utf-8")  # every frame's boxes, for the other parts (camweb /api/detections)

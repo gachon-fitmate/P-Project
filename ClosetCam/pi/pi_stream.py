@@ -9,9 +9,11 @@ A door left open (forgotten, or the switch come loose) goes quiet too once nothi
 and wakes at the next movement; the log says every 10 min how long it has been open. While quiet, one black frame a
 second goes out: viewers keep their connection, and live.py sees the garment gone and closes its last move.
 GET /incam?key=...&after=<unix time>: the inside camera's hanger events since then (incam_events.py via run_all.sh, its
-log) with this Pi's clock now, so live.py pairs them with its moves on its own clock (pair.py)."""
+log) with this Pi's clock now, so live.py pairs them with its moves on its own clock (pair.py).
+GET /incam/snap?key=...&name=<an event's "photo">: that photo of the rail, taken 3 s after the door shut (jpg)."""
 import argparse
 import json
+import re
 import secrets
 import socket
 import sys
@@ -29,6 +31,7 @@ from pi_cam import Door, magnet  # noqa: E402
 
 KEY_FILE = Path(__file__).resolve().with_name("pi_stream_key.txt")
 INCAM_LOG = Path(__file__).resolve().parent / "logs" / "incam.log"
+PAGES = ("/stream", "/incam", "/incam/snap")
 LONG = 960  # long side sent, as pi_cam.py: >= every size the judge looks at
 BLACK = cv2.imencode(".jpg", np.zeros((540, LONG, 3), np.uint8))[1].tobytes()  # sent once a second while quiet
 OPEN_SAY = 600  # s: "the door has been open N min" this often
@@ -135,8 +138,21 @@ def handler(grab, key, log=INCAM_LOG):
         def do_GET(self):
             u = urlparse(self.path)
             q = parse_qs(u.query)
-            if u.path not in ("/stream", "/incam") or not secrets.compare_digest(q.get("key", [""])[0], key):
-                self.send_error(403 if u.path in ("/stream", "/incam") else 404)
+            if u.path not in PAGES or not secrets.compare_digest(q.get("key", [""])[0], key):
+                self.send_error(403 if u.path in PAGES else 404)
+                return
+            if u.path == "/incam/snap":
+                n = q.get("name", [""])[0]
+                f = log.parent / "snap" / n
+                if not re.fullmatch(r"\d{8}-\d{6}\.jpg", n) or not f.is_file():  # a bare name only: no other file
+                    self.send_error(404)
+                    return
+                b = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
                 return
             if u.path == "/incam":
                 try:

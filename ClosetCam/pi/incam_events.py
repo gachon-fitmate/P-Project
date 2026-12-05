@@ -4,6 +4,8 @@ with the time it happened, for pairing with the door camera (pair.py):
   dir "in":  a hanger hung up (state: with_clothes / empty_hanger / unknown, as hanger_pi.py says)
       "out": a hanger taken off ("was": what it last held, with_clothes / empty_hanger / null)
       "on":  clothes put on a hanger already there;  "off": clothes taken off one, the hanger left
+      "snap": SNAP s after the door shut, one photo of the rail, logs/snap/<"photo"> (jy_incam's README: the server reads all
+              8 slots from it; pi_stream /incam/snap serves it, live.py reads it)
 hanger_pi.py prints arrivals only, no time (the moment it is sure, ~2 s later), and classifies a hanger only as it arrives;
 here every hanger in place is classified again every CHECK s, and a change that holds SURE looks in a row counts (a hand
 in front of it for a moment does not). Run from ~/fitmate (run_all.sh does):
@@ -20,6 +22,26 @@ from threading import Event
 INCAM = Path(__file__).resolve().parent / "incam"
 EMPTY, LOADED = "empty_hanger", "with_clothes"  # incam/hanger_runtime.py's states (imported there only in main: tests run without it)
 CHECK, SURE = 1., 3  # s between looks at the hangers in place; looks in a row a new state must hold
+SNAP = 3.  # s after the door shuts (jy_incam's README: 3)
+SNAPS = Path(__file__).resolve().parent / "logs" / "snap"
+
+
+class Snap:
+    """when to take the photo: SNAP s after the door shut, unless it opens again first. __call__(shut, now) -> take it now"""
+
+    def __init__(self, after=SNAP):
+        self.after, self.at, self.was = after, None, False
+
+    def __call__(self, shut, now):
+        if shut and not self.was:
+            self.at = now + self.after
+        self.was = shut
+        if not shut:
+            self.at = None
+        if self.at is not None and now >= self.at:
+            self.at = None
+            return True
+        return False
 
 
 class Clothes:
@@ -69,6 +91,7 @@ def main():
     p.add_argument("--config", type=Path, default=INCAM / "hanger_pi.json")
     a = p.parse_args()
     sys.path.insert(0, str(INCAM))
+    import cv2
     import hanger_pi
     from door_sensor import open_door_reader
     from hanger_runtime import HangerModels, HomeWatcher
@@ -86,9 +109,17 @@ def main():
         clothes = Clothes(watcher)  # kept across door cycles: with the door shut nothing on the rail changes
         with open_door_reader(s.door, s.folder) as door, hanger_pi.open_camera(s.camera) as read:
             print("옷장 홈 1~8번 감시를 시작합니다 (옷걸이 걸림·빠짐, 옷 걸림·빠짐, 시각 포함).", file=sys.stderr, flush=True)
-            was_open = False
+            was_open, snap = False, Snap()
             while not stop.is_set():
-                if not door():
+                shut = not door()
+                if snap(shut, time.monotonic()):  # also once at the start with the door shut: where the run begins
+                    for _ in range(4):  # what the camera held from before the door shut
+                        read()
+                    name = time.strftime("%Y%m%d-%H%M%S") + ".jpg"
+                    SNAPS.mkdir(parents=True, exist_ok=True)  # ponytail: one ~100 KB photo per closing, never deleted
+                    cv2.imwrite(str(SNAPS / name), read())
+                    say(time.time(), None, "snap", None, photo=name)
+                if shut:
                     was_open = False
                     stop.wait(.1)
                     continue
