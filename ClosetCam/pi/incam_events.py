@@ -19,10 +19,18 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from threading import Event
 
+import cv2
+import numpy as np
+
 INCAM = Path(__file__).resolve().parent / "incam"
 EMPTY, LOADED = "empty_hanger", "with_clothes"  # incam/hanger_runtime.py's states (imported there only in main: tests run without it)
 CHECK, SURE = 1., 3  # s between looks at the hangers in place; looks in a row a new state must hold
 SNAP = 3.  # s after the door shuts (jy_incam's README: 3)
+# every frame as fast as the detector went (256 ms, ~1.6 cores) took ~160 % CPU of the Pi 5 with the door open (12-05).
+# A hanger must stay 2 s (arrival_seconds) and hold its state 3 looks (state_confirm_frames): 2 a second settles it in ~2 s
+FPS = 2.
+FRESH = 10.  # s: the detector runs at least this often even when nothing seems to move
+SETTLE = CHECK * (SURE + 2)  # s after the last movement Clothes keeps looking (a change needs SURE looks to count)
 SNAPS = Path(__file__).resolve().parent / "logs" / "snap"
 
 
@@ -86,15 +94,40 @@ class Clothes:
         return out
 
 
+def once(rt, small, share=.005, fresh=FRESH, clock=time.monotonic):
+    """the hook detector (~0.46 CPU-s a frame on the Pi 5) only when the rail looks different: the watcher and Clothes'
+    look both ask it for the same frame, and an open closet nobody touches looks the same frame after frame (the watcher
+    still gets every frame, its timers go on). Different: pi_stream's movement test (small(), over `share` of it changed)
+    against the frame last detected on, or `fresh` s since. rt: incam/hanger_runtime (its file stays as jy_incam wrote it;
+    both call its module-level find_regions). -> {"moved": when it last looked different}"""
+    find, last = rt.find_regions, {"moved": -1e9, "t": -1e9}
+
+    def find_regions(detector, frame, args):
+        if last.get("frame") is not frame:
+            s, now = small(frame), clock()
+            moved = "small" not in last or np.mean(cv2.absdiff(s, last["small"]) > 25) > share
+            if moved or now - last["t"] > fresh:
+                last.update(small=s, t=now, regions=find(detector, frame, args))
+            if moved:
+                last["moved"] = now
+            last["frame"] = frame
+        return last["regions"]
+    rt.find_regions = find_regions
+    return last
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", type=Path, default=INCAM / "hanger_pi.json")
+    p.add_argument("--fps", type=float, default=FPS, help="frames a second looked at while the door is open")
     a = p.parse_args()
     sys.path.insert(0, str(INCAM))
-    import cv2
     import hanger_pi
+    from pi_stream import small
     from door_sensor import open_door_reader
+    import hanger_runtime
     from hanger_runtime import HangerModels, HomeWatcher
+    seen = once(hanger_runtime, small)
     stop, out = Event(), sys.stdout
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -124,14 +157,17 @@ def main():
                     stop.wait(.1)
                     continue
                 if not was_open:  # as hanger_pi.py: each opening starts from the hangers there now
-                    was_open = True
+                    was_open, due = True, 0.
                     watcher.reset()
+                if stop.wait(max(0., due - time.monotonic())):  # a.fps looks a second, not as fast as the CPU goes
+                    break
+                due = time.monotonic() + 1 / a.fps
                 frame = read()
                 now = time.monotonic()
                 clock = time.time() - now  # monotonic -> unix: when it happened, not when the watcher was sure
                 for x in watcher.observe_frame(frame, now)[1]:
                     say(clock + x.observed_since, x.slot_id, x.direction, x.state, **clothes.hanger(x))
-                for slot, way, state, since in clothes(frame, now):
+                for slot, way, state, since in clothes(frame, now) if now - seen["moved"] < SETTLE else ():
                     say(clock + since, slot, way, state)
 
 
