@@ -1,0 +1,37 @@
+"""pi/incam_events.Clothes: clothes put on / taken off hangers already in place, with a made-up watcher and looks"""
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "pi"))
+import incam_events as ie  # noqa: E402
+
+
+def test_clothes():
+    homes = {i: NS(occupied=i in (1, 2), present_since=None) for i in range(1, 9)}
+    looks = {"now": {1: "empty_hanger", 2: "with_clothes"}}
+    c = ie.Clothes(NS(homes=homes), look=lambda f: [{"slot_id": i, "state": looks["now"].get(i, "no_hook_detected")} for i in homes])
+    assert c(None, 0) == []                                   # first look: where each begins, no event
+    looks["now"] = {1: "with_clothes", 2: "with_clothes"}      # clothes put on hanger 1
+    assert c(None, .5) == []                                  # sooner than CHECK: no look
+    assert c(None, 1) == [] and c(None, 2) == []              # 2 looks in a row: not sure yet
+    assert c(None, 3) == [(1, "on", "with_clothes", 1)]       # 3rd: on, since the first look that saw it
+    looks["now"] = {1: "empty_hanger", 2: "with_clothes"}      # a hand in front for one look, then back
+    assert c(None, 4) == []
+    looks["now"] = {1: "with_clothes", 2: "with_clothes"}
+    assert c(None, 5) == [] and c(None, 6) == [] and c(None, 7) == []
+    looks["now"] = {1: "with_clothes", 2: "unknown"}           # unsure looks are no evidence
+    assert c(None, 8) == [] and c.known[2] == "with_clothes"
+    looks["now"] = {1: "with_clothes", 2: "empty_hanger"}      # clothes taken off hanger 2
+    assert [c(None, t) for t in (9, 10, 11)][-1] == [(2, "off", "empty_hanger", 9)]
+    # a hanger taken away says what it held; a new one starts from what it came with
+    assert c.hanger(NS(direction="out", slot_id=2, state="no_hanger")) == {"was": "empty_hanger"}
+    assert c.hanger(NS(direction="in", slot_id=5, state="with_clothes")) == {} and c.known[5] == "with_clothes"
+    homes[3].present_since = 12                                # still arriving: the watcher's own business
+    looks["now"] = {1: "with_clothes", 3: "with_clothes"}
+    assert c(None, 12) == [] and 3 not in c.known
+
+
+if __name__ == "__main__":
+    test_clothes()
+    print("ok")

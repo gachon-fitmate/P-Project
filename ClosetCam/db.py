@@ -5,6 +5,8 @@ Unset -> off: everything stays on this PC exactly as before.
   pull(): the user's clothes rows + their photo -> db_cache/<id>/front.<ext>, used as registered garments (live.garments).
           The DB keeps one photo per garment: back.* / side.* put in the same folder by hand stay local and are used too.
   push(e): after a move of a DB garment, the columns the table has get it; what it has no column for -> db_local.jsonl.
+  place(item, slot): the inside camera saw it hung on rail slot 1-8 (live.py pairs the cameras) -> storage_location.
+          출고 leaves it (the slot it was last on): is_available=False already says it is out of the closet.
   inside(): is_available as pulled: a DB garment starts in or out of the closet as the DB says (track.Track inside=).
 Unregistered / unsure garments have no row: they stay in the local log (track.jsonl) only."""
 import json, os, shutil
@@ -117,6 +119,17 @@ def push(e):
             "location_verified_at": datetime.fromtimestamp(e["end"]).astimezone().isoformat(),
             "last_action": e["action"], "last_move_started_at": datetime.fromtimestamp(e["start"]).astimezone().isoformat(),
             "match_p": e["p"], "move_crop": e.get("crop")}
+    return _write(i, e["item"], want)
+
+
+def place(item, slot):
+    """the inside camera saw garment `item` hung on rail slot `slot` (1-8; pair.py) -> clothes.storage_location, the slot
+    camweb's LED lights. -> the columns written ([] if it is not a DB garment or the DB is off)"""
+    i = ids().get(item)
+    return _write(i, item, {"storage_location": str(slot)}) if on() and i else []
+
+
+def _write(i, item, want):
     cols = columns()
     db = {k: v for k, v in want.items() if k in cols}
     rest = {k: v for k, v in want.items() if k not in cols}
@@ -126,5 +139,5 @@ def push(e):
             f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), **db}, ensure_ascii=False, indent=1), encoding="utf-8")
     if rest:
         with LOCAL.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"id": i, "item": e["item"], **rest}, ensure_ascii=False) + "\n")
+            f.write(json.dumps({"id": i, "item": item, **rest}, ensure_ascii=False) + "\n")
     return sorted(db)

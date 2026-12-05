@@ -5,7 +5,7 @@ Any camera whose picture has the closet on its left or right edge and the user o
   python live.py --url "http://fitmate-pi.local:8090/stream?key=..."   the Pi's door camera (pi/pi_stream.py), no camweb
   python live.py --state                           what is in the closet, what is out, and since when
   python live.py --resolve U2 이름|미등록            settle an unsure garment"""
-import argparse, json, queue, shutil, struct, sys, threading, time
+import argparse, json, queue, shutil, struct, sys, threading, time, urllib.request
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import db
 import match
+import pair
 from track import NEW, REGISTERED, UNSURE, Track
 
 ROOT = Path(__file__).resolve().parent
@@ -126,14 +127,24 @@ def stamp(t):
 
 def event(out, held, action, start, end, crop, e=None, **more):
     """one call as the other parts read it (README: 판정 로그). e: the move from Track.move (None: not a garment)"""
-    c = Path(out) / crop
     v = {"time": stamp(end), "start": stamp(start), "session": Path(out).name, "model": Path(held).stem, "action": action,
          "result": "옷 아님", "garment": None, "db_id": None, "p": None, "candidates": [], "twin": None,
-         "crop": c.relative_to(ROOT).as_posix() if c.is_relative_to(ROOT) else str(c), "compare": [], **more}
+         "crop": served(out, crop), "compare": [], **more}
     if e:
         ids = db.ids()
         v.update(result=e["kind"], garment=e["item"], db_id=ids.get(e["item"]), p=e["p"], candidates=e["candidates"], twin=e["twin"],
                  compare=[{**x, "db_ids": [ids.get(k) for k in x["alike"]]} for x in e.get("compare", [])])
+    return log(v)
+
+
+def served(out, crop):
+    """a crop's path as /api/crop takes it"""
+    c = Path(out) / crop
+    return c.relative_to(ROOT).as_posix() if c.is_relative_to(ROOT) else str(c)
+
+
+def log(v):
+    """-> events.jsonl (camweb /api/events)"""
     with _events, EVENTS.open("a", encoding="utf-8") as f:
         f.write(json.dumps(v, ensure_ascii=False) + "\n")
     return v
@@ -282,6 +293,69 @@ class Camera(threading.Thread):
             self.join(2)
 
 
+def inside_camera(url, p, said, stop):
+    """the Pi's inside camera (pi/pi_stream.py /incam: hangers on/off rail slots 1-8) -> p (pair.Pair), each event's time
+    turned into this PC's clock (the Pi says its own time with every answer); every second p settles -> said(move, hanger)"""
+    after, off, down = None, None, False
+    while not stop.wait(1):
+        try:
+            t0 = time.time()
+            with urllib.request.urlopen(f"{url}&after={after if after is not None else 1e12}", timeout=5) as r:
+                d = json.load(r)
+            t1 = time.time()
+            if off is None:
+                print(f"내부 카메라 연결 (파이 시계 {(t0 + t1) / 2 - d['now']:+.2f}초 차이 맞춤)", flush=True)
+            off = (t0 + t1) / 2 - d["now"]  # this PC's clock minus the Pi's
+            if after is None:
+                after = d["now"]  # from now on: a hanger from before this run has no move here to pair with
+            for e in d["events"]:
+                p.hanger(e["t"] + off, e["slot"], e["dir"], e.get("state"), e.get("was"))
+                after = max(after, e["t"])
+            if down:
+                print(f"{time.strftime('%H:%M:%S')} 내부 카메라 다시 연결", flush=True)
+            down = False
+        except (OSError, ValueError, KeyError) as x:  # Wi-Fi, the Pi restarting: what it saw meanwhile comes with the next answer
+            if not down:
+                print(f"{time.strftime('%H:%M:%S')} 내부 카메라 연결 끊김({type(x).__name__}), 다시 시도 중", flush=True)
+            down = True
+        try:
+            said(*p.settle(time.time()))
+        except Exception as x:  # one bad event must not end the pairing for the rest of the run
+            print("짝맞추기 실패:", type(x).__name__, x, flush=True)
+
+
+def paired(out):
+    """-> said(done, gone): prints pair.Pair's results, keeps them in <out>/pairs.jsonl, a hung DB garment's slot -> the DB"""
+    word = {"in": "입고", "out": "출고"}
+
+    def said(done, gone):
+        for m, h in done:
+            ref = m["end"] if m["action"] == "in" else m["start"]
+            if h:
+                print(f"짝: {word[m['action']]} · {m['item']} ↔ {h['slot']}번 칸 ({h['t'] - ref:+.0f}초)", flush=True)
+            else:
+                print(f"짝 없음: {word[m['action']]} · {m['item']} ({'옷이 걸린' if m['action'] == 'in' else '옷이 빠진'} 칸 없음)", flush=True)
+            v = {"time": stamp(ref), "action": m["action"], "result": m.get("kind"), "garment": m["item"], "crop": m["crop"],
+                 "slot": h and h["slot"], "hanger_time": h and stamp(h["t"]), "hanger_state": h and h["state"], "db": []}
+            if h and m["action"] == "in" and db.on():
+                try:
+                    v["db"] = db.place(m["item"], h["slot"])
+                except Exception as x:  # it is in pairs.jsonl anyway
+                    print("DB 칸 기록 실패:", type(x).__name__, x, flush=True)
+            with (Path(out) / "pairs.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(v, ensure_ascii=False) + "\n")
+            # "time" = now, not the move's: a client polling /api/events?since= has passed the move's time already
+            log({**v, "time": stamp(time.time()), "type": "칸", "move_time": v["time"], "db_id": db.ids().get(m["item"]),
+                 "crop": served(out, m["crop"])})
+        for h in gone:
+            print(f"옷걸이만: {h['slot']}번 칸 {pair.SAY[h['dir']]} {time.strftime('%H:%M:%S', time.localtime(h['t']))}"
+                  f" ({h['state']}, 문 카메라 판정 없음)", flush=True)
+            log({"time": stamp(time.time()), "type": "칸", "move_time": None, "action": "in" if h["dir"] in ("in", "on") else "out",
+                 "result": None, "garment": None, "db_id": None, "crop": None, "slot": h["slot"], "hanger_time": stamp(h["t"]),
+                 "hanger_state": h["state"], "db": []})
+    return said
+
+
 def video(path):
     """a recorded file as if it had just been live, by each frame's own time in the file (a browser's webm says 1000 fps)"""
     cap, last, t0 = cv2.VideoCapture(str(path)), -9, time.time()
@@ -330,12 +404,13 @@ def line(e):
 
 
 def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, closet=None, held=None, on_frame=None, on_move=None, cut=False, reg_bg="rembg",
-        camera="door"):
+        camera="door", incam=None):
     """frames: (unix time, bgr) or (unix time, bgr, frame number from the sender; else counted here). wait: finish each comparison before the next frame (recorded files).
     cut: take the background off the crops too (rembg), as off the registration photos. Off by default: on the door test it
     called more unregistered garments registered (8 -> 20 of 320; README: 조각 전처리와 비교).
     reg_bg: how the registration photos lose their background, "rembg" or "seg" (YOLOE mask, as the team's registration step)
-    held: which 26. on_frame(dets, lines, judging): after every frame; on_move(action, start, end): when a move is found (camweb.py)"""
+    held: which 26. on_frame(dets, lines, judging): after every frame; on_move(action, start, end): when a move is found (camweb.py)
+    incam: the Pi's /incam address: each move is paired with the inside camera's hanger on its rail slot (pair.py)"""
     held = Path(held or HELD)  # read HELD now, not at import: tests swap live.HELD
     for f in (held, POSE, *(match.W / f"match_{m}.pt" for m in match.MODELS), match.W / "decider.npz"):
         if not f.exists() or f.stat().st_size < 10_000:  # a Git LFS pointer, not the file
@@ -352,6 +427,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
     mine = registered(cid, reg_bg) if closet is None else closet
     t = Track(mine, out, match.decide, match.MARGIN, match.twins(mine), inside(cid) if closet is None else None)
     print(f"등록된 옷 {len(t.registered)}벌. 시작합니다.", flush=True)
+    hang, said, quit_ = (pair.Pair(), paired(out), threading.Event()) if incam else (None, None, None)
     ev, todo, lines = Events(side), queue.Queue(), [f"등록 {len(t.registered)}벌 · 옷장은 {'오른쪽' if side == 'right' else '왼쪽'} · q: 종료"]
 
     def judge():
@@ -374,6 +450,8 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                     continue
                 print(line(e), flush=True)
                 event(out, held, action, start, end, name, e, cut=cut, reg_bg=reg_bg, **seqs)
+                if hang:
+                    hang.move(action, start, end, item=e["item"], kind=e["kind"], crop=name)
                 if db.on():
                     try:
                         db.push(e)
@@ -387,6 +465,10 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
 
     w = threading.Thread(target=judge, daemon=True)
     w.start()
+    if incam:
+        Path(out).mkdir(parents=True, exist_ok=True)
+        ins = threading.Thread(target=inside_camera, args=(incam, hang, said, quit_), daemon=True)
+        ins.start()
     Path(out).mkdir(parents=True, exist_ok=True)
     boxes = (Path(out) / "dets.jsonl").open("a", encoding="utf-8")  # every frame's boxes, for the other parts (camweb /api/detections)
     seq_at, gaps, last = {}, [], 0  # the frame number at each time looked at; numbers that never came (lost on the way)
@@ -405,7 +487,9 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
             last, seq_at[now] = n, n
             if len(seq_at) > 3000:  # a track keeps at most 300 frames (Events): plenty
                 del seq_at[next(iter(seq_at))]
-            dets = see(bgr, size, held)
+            # pi_stream's black frame (door shut / left open with nothing moving): nothing in view, which closes the last
+            # move. Not shown to the detector: on pure black it still finds a garment at .94
+            dets = [] if bgr.max() < 16 else see(bgr, size, held)
             boxes.write(json.dumps({"seq": n, "camera": camera, "time": stamp(now), "frame": round(now, 3), **({"lost": lost} if lost > 0 else {}),
                                     "boxes": [[NAMES[c], round(q, 3), *(round(x, 4) for x in b)] for c, q, b in dets]}, ensure_ascii=False) + "\n")
             boxes.flush()
@@ -430,6 +514,10 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
             todo.put(numbered(m))
         todo.put(None)
         w.join()
+        if incam:  # what is still waiting pairs with what has come so far
+            quit_.set()
+            ins.join(6)
+            said(*hang.settle(float("inf")))
         if window:
             cv2.destroyAllWindows()
     return t
@@ -461,7 +549,8 @@ def main():
         for k, s in t.items().items():
             print(f"{'안' if s['inside'] else '밖'}  {s['kind']}  {k}  {s['since'] or ''}  {('후보: ' + ', '.join(s['maybe'])) if s['maybe'] else ''}")
         return
-    run(video(a.video) if a.video else Camera(a.url or a.cam).frames(), a.side, a.closet, a.imgsz, not a.no_window, wait=bool(a.video))
+    run(video(a.video) if a.video else Camera(a.url or a.cam).frames(), a.side, a.closet, a.imgsz, not a.no_window, wait=bool(a.video),
+        incam=a.url and a.url.replace("/stream?", "/incam?", 1))  # the Pi's inside camera comes with its door camera
 
 
 if __name__ == "__main__":
