@@ -39,7 +39,25 @@ def test_snap():
     assert not s(True, 15.9) and s(True, 16)
 
 
+def test_once():
+    import numpy as np
+    from pi_stream import small
+    calls, t = [], [0.]
+    rt = NS(find_regions=lambda d, f, a: calls.append(f) or [len(calls)])
+    seen = ie.once(rt, small, fresh=10, clock=lambda: t[0])
+    still, hand = np.full((720, 1280, 3), 90, np.uint8), np.full((720, 1280, 3), 90, np.uint8)
+    hand[200:400, 300:500] = 200
+    a = still.copy()
+    assert rt.find_regions(0, a, 0) == [1] and rt.find_regions(0, a, 0) == [1]  # the watcher and Clothes: detected once
+    t[0] = 1
+    assert rt.find_regions(0, still.copy(), 0) == [1] and len(calls) == 1 and seen["moved"] == 0  # nothing moved: reused
+    t[0] = 2
+    assert rt.find_regions(0, hand.copy(), 0) == [2] and seen["moved"] == 2  # a hand: the detector again
+    t[0] = 13
+    assert rt.find_regions(0, hand.copy(), 0) == [3] and seen["moved"] == 2  # still, but FRESH s since: again
+
 if __name__ == "__main__":
+    test_once()
     test_clothes()
     test_snap()
     print("ok")
