@@ -32,6 +32,14 @@ def test_clothes():
     assert c(None, 12) == [] and 3 not in c.known
 
 
+def test_snap():
+    s = ie.Snap(3)
+    assert not s(True, 0) and not s(True, 2.9) and s(True, 3) and not s(True, 9)  # shut (or at start): once, 3 s later
+    assert not s(False, 10) and not s(True, 11) and not s(False, 12) and not s(True, 13)  # opened again within 3 s: none
+    assert not s(True, 15.9) and s(True, 16)
+
+
 if __name__ == "__main__":
     test_clothes()
+    test_snap()
     print("ok")

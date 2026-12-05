@@ -170,6 +170,19 @@ GET https://<이 PC 주소>:8000/api/detections?key=...&since=<마지막 time>&s
 | `hanger_time`, `hanger_state` | 내부 카메라가 본 시각, 옷걸이 상태(`with_clothes` 등) |
 | `move_time` | 입고는 끝난, 출고는 시작한 시각 |
 
+**칸 전체 줄** (`"type": "칸 전체"`): 문이 닫히고 3초 뒤(파이를 켤 때 문이 닫혀 있으면 그때도) 파이가 내부 카메라 사진 1장을 찍고, 이 PC가 받아 8칸을 한 번에 판정합니다(jy_incam `check_hanger_state.py`와 같은 모델). 실시간 칸 줄이 놓친 칸, 켜기 전부터 걸려 있던 옷을 바로잡는 데 씁니다.
+
+| 칸 | 뜻 |
+|---|---|
+| `time`, `photo_time` | 기록한 시각, 사진 찍은 시각 |
+| `photo` | 사진 경로(`/api/crop`) |
+| `slots` | 칸 8개: `slot_id`, `state`(`with_clothes` 옷 / `empty_hanger` 빈 옷걸이 / `no_hook_detected` 옷걸이 없음 / `unknown`), `score`, `reason` |
+
+이 PC에 내부 카메라 모델이 있어야 합니다(`models/`라 GitHub에 안 올라감): `models/incam/`에 jy_incam `pi_incam`의 `hanger_runtime.py`, `hanger_pi.json`, `hanger_live_slots.json`, `models/`를 둡니다.
+```
+git archive origin/jy_incam pi_incam | tar -x --strip-components=1 -C models/incam
+```
+
 ```json
 {"time": "2026-11-29T15:02:11.420+09:00", "start": "2026-11-29T15:02:09.900+09:00", "session": "20261129-150130-112233", "model": "held",
  "action": "out", "result": "등록", "garment": "top-03", "db_id": "3ad4…", "p": 0.91, "candidates": [], "twin": null,
