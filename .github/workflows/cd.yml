@@ -18,7 +18,7 @@ concurrency:
 
 # Server prerequisites (for the GCE_USERNAME account):
 # - Docker Engine + Compose v2 with `up --wait`, and docker access without sudo.
-# - $HOME/p-project/.env with runtime secrets/settings, mode 600.
+# - Runtime .env is written from GitHub Secrets on deploy (retained on rollback).
 # - docker login ghcr.io using a read:packages token for private images.
 # GitHub Secrets: GCE_HOST, GCE_USERNAME, GCE_SSH_KEY, GCE_KNOWN_HOSTS.
 # GCE_KNOWN_HOSTS must contain a separately verified SSH host key, not an unchecked scan.
@@ -139,6 +139,69 @@ jobs:
           set -euo pipefail
           ssh "$GCE_USERNAME@$GCE_HOST" "mkdir -p ~/p-project/releases/$RELEASE_ID"
           scp docker-compose.prod.yml "$GCE_USERNAME@$GCE_HOST:p-project/releases/$RELEASE_ID/docker-compose.prod.yml"
+      - name: Write runtime settings to server
+        if: env.MODE == 'deploy'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          IMPORT_USER_ID: ${{ secrets.IMPORT_USER_ID }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_VISION_MODEL: ${{ secrets.OPENAI_VISION_MODEL }}
+          OPENAI_RECOMMENDATION_MODEL: ${{ secrets.OPENAI_RECOMMENDATION_MODEL }}
+          CHROMA_COLLECTION: ${{ secrets.CHROMA_COLLECTION }}
+          LANGFUSE_TRACING_ENABLED: ${{ secrets.LANGFUSE_TRACING_ENABLED }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+          LANGSMITH_TRACING: ${{ secrets.LANGSMITH_TRACING }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          LANGSMITH_AGENT_ID: ${{ secrets.LANGSMITH_AGENT_ID }}
+          LANGSMITH_ENDPOINT: ${{ secrets.LANGSMITH_ENDPOINT }}
+          PUBLIC_HOST: ${{ secrets.PUBLIC_HOST }}
+          PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN }}
+          PROD_PORT: ${{ secrets.PROD_PORT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime_env=$(mktemp)
+          trap 'rm -f "$runtime_env"' EXIT
+
+          python - "$runtime_env" <<'PY'
+          import os
+          import sys
+
+          keys = [
+              "SUPABASE_URL", "SUPABASE_KEY", "IMPORT_USER_ID",
+              "OPENAI_API_KEY", "OPENAI_VISION_MODEL", "OPENAI_RECOMMENDATION_MODEL",
+              "CHROMA_COLLECTION", "LANGFUSE_TRACING_ENABLED",
+              "LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_BASE_URL",
+              "LANGSMITH_TRACING", "LANGSMITH_API_KEY",
+              "LANGSMITH_AGENT_ID", "LANGSMITH_ENDPOINT",
+              "PUBLIC_HOST", "PUBLIC_ORIGIN", "PROD_PORT",
+          ]
+          required = [
+              "SUPABASE_URL", "SUPABASE_KEY", "IMPORT_USER_ID", "OPENAI_API_KEY",
+          ]
+          for key in required:
+              if not os.environ.get(key, "").strip():
+                  raise SystemExit(f"Missing required GitHub Secret: {key}")
+
+          with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as f:
+              for key in keys:
+                  value = os.environ.get(key, "")
+                  if not value:
+                      continue
+                  if any(c in value for c in ("\n", "\r", "\0")):
+                      raise SystemExit(f"Expected a single-line value: {key}")
+                  # Quote values to preserve literal dollar signs in Compose.
+                  value = value.replace("\\", "\\\\").replace("'", "\\'")
+                  f.write(f"{key}='{value}'\n")
+          PY
+
+          # Replace only after a complete upload; never print runtime secrets.
+          ssh "$GCE_USERNAME@$GCE_HOST" \
+            'set -eu; umask 077; mkdir -p "$HOME/p-project"; tmp=$(mktemp "$HOME/p-project/.env.XXXXXX"); trap '\''rm -f "$tmp"'\'' EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" "$HOME/p-project/.env"' \
+            < "$runtime_env"
       - name: Apply release and check health (automatic rollback on failure)
         run: |
           set -euo pipefail
