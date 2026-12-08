@@ -39,7 +39,7 @@ services:
     pull_policy: always
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${PROD_PORT:-8501}:8080"
+      - "0.0.0.0:${PROD_PORT:-8501}:8080"
     # No runtime API keys or Chroma volume are passed to the frontend.
     logging:
       driver: json-file
