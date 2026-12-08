@@ -11,7 +11,7 @@ SERVER=${1:-192.168.0.83}
 pinctrl set 18 ip pu  # pull-up before either reads it (magnet near = 0 = closed)
 trap 'kill 0' EXIT
 if [ "$SERVER" = stream ]; then
-  venv/bin/python -u pi_stream.py --cam 2 --door 18 >> logs/pi_stream.log 2>&1 &  # only while the door is open (left open: until 60 s still)
+  venv/bin/python -u pi_stream.py --cam 2 --door 18 >> logs/pi_stream.log 2>&1 &  # only while the door is open
 else
   venv/bin/python -u pi_cam.py "$SERVER" "$(cat camweb_key.txt)" --cam 2 --door 18 >> logs/pi_cam.log 2>&1 &
 fi

@@ -66,6 +66,41 @@ GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용
 
 결과는 `doorcam/track.jsonl`(기록)과 `doorcam/track/*.jpg`(판정에 쓴 조각)에 저장됩니다. 사용자 사진·기록 폴더는 `.gitignore`에 있어 올라가지 않습니다.
 
+### 파이에 붙는 PC에서 판정 + 실시간 화면 (`live.py --url` + `closet_view.py`)
+파이(`pi/run_here.sh`, `pi/README.md`)가 문 카메라를 보내고 내부 카메라를 판정하면, **파이와 같은 와이파이에 붙는 PC 한 대**가 `live.py`로 문 출입을 판정하고 내부 카메라 이벤트와 짝지어 `events.jsonl`·팀 DB에 남깁니다. 서버(camweb)나 Qwen은 필요 없습니다. 파이에 못 붙는 PC는 이 PC를 원격으로 조종만 합니다.
+
+처음 한 번 (그 PC에서):
+```powershell
+git clone -b orbbec_doorcam https://github.com/gachon-fitmate/P-Project.git
+cd P-Project\ClosetCam
+git lfs pull
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+powershell -ExecutionPolicy Bypass -File pi\key_setup.ps1 -Pi fitmate-admin@<파이 주소>
+scp -r fitmate-admin@<파이 주소>:fitmate/incam models/incam
+```
+- `models\incam`: 내부 카메라 모델·8칸 박스(`hanger_live_slots.json`). GitHub에 없어서 파이에서 받습니다(문 닫힌 뒤 찍는 칸 전체 사진 판정에 씀). 없으면 그 판정만 빠지고 나머지는 돕니다.
+- 팀 DB를 쓰면 저장소 맨 위 `.env`(팀원에게 받음, GitHub에 없음)를 손으로 복사. 시험만 할 땐 `$env:FITMATE_NO_DB=1`.
+- key는 파이의 `~/fitmate/pi_stream_key.txt`: `ssh fitmate-admin@<파이 주소> cat fitmate/pi_stream_key.txt`
+
+실행 (창 두 개):
+```powershell
+.venv\Scripts\python live.py --url "http://<파이 주소>:8090/stream?key=<key>" --side right --no-window
+```
+```powershell
+.venv\Scripts\python closet_view.py "http://<파이 주소>:8090/stream?key=<key>"
+```
+→ 그 PC의 브라우저로 `http://localhost:8095/`. 판정을 같은 팀 DB에 두 PC가 동시에 쓰지 않도록 `live.py`는 한 PC에서만 돌립니다.
+
+`closet_view.py` 화면:
+- 문 카메라·내부 카메라 영상: 파이의 웹소켓(`:8091/live`)을 이 PC가 한 번만 받아 페이지들에 나눠 줌. 파이가 다시 켜지거나 와이파이가 끊겨도 1~4초 뒤 스스로 다시 붙음
+- 배지: 문이 열려 있으면 "판정 중", 닫히면 "판정 중지"(문 센서 기준, 두 카메라 같음)
+- 문 카메라 위에 live.py가 본 상자(옷/팔/옷걸이), 내부 카메라 위에 8칸 박스와 칸마다 옷걸이 모델 판정(옷 / 빈 옷걸이 / 없음), 아래에 판정 기록(`events.jsonl`)과 문 닫힌 뒤 찍은 칸 전체 사진
+- 칸 다시 박스치기: 카메라가 움직였을 때 "칸 다시 박스치기"에서 1~8번을 다시 그리고 "저장 (파이에 적용)"을 두 번 누름 → 파이의 `hanger_live_slots.json`을 백업(`.<시각>.bak.json`) 후 바꾸고 파이 카메라 프로그램을 다시 켬, 이 PC의 `models\incam` 사본도 같이 바뀜. 파이에 ssh 키가 있어야 함(`FITMATE_PI=사용자@주소`로 바꿀 수 있음)
+- localhost에서만 열림(다른 기기에서는 못 봄)
+
+**속도**: `live.py`는 프레임마다 감지 모델을 돌려서 CPU가 느리면 초당 장수가 떨어집니다(12-08: i5-10210U 노트북 약 1.6~2장, held.pt만 한 장에 0.5~0.65초). 출입 판정은 실제로 받은 간격에 맞춰 기준(트랙이 끝나는 공백·최소 장수·이어 붙이는 거리)을 늘려서, 같은 녹화에서 놓친 출입이 0 → 8건으로 돌아왔습니다(초당 10장이면 전과 같음). 그래도 손이 빨리 지나가면 놓칠 수 있으니 판정은 빠른 PC에서 돌립니다.
+
 ## 동작
 ```
 카메라 10장/초 → 26(YOLO26 s): 손에 든 옷 상자 → 포즈: 얼굴 상자 제거 → 상자를 이어 방향 판정(입고/출고)
@@ -77,6 +112,7 @@ GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용
 | 파일 | 역할 |
 |---|---|
 | `live.py` | 카메라·화면·입출고 판정, 실행 명령 |
+| `closet_view.py` | 사람이 보는 간이 실시간 화면(localhost:8095): 파이 문·내부 카메라 영상(웹소켓, 끊기면 다시 연결), live.py와 옷걸이 모델의 실시간 판정, 8칸, 판정 기록, 칸 다시 박스치기. live.py --url 과 같은 PC에서 `python closet_view.py "<같은 주소>"` |
 | `match.py` | 조각과 등록 사진 비교(fashionSigLIP-B + DINOv2-L + 색) → 이진 분류 |
 | `track.py` | 옷별 안/밖 상태와 시각. 똑같은 옷 두 벌은 두 개의 객체로 관리 |
 | `test_live.py` | 방향 판정 자체 시험(모델 없이 돌아감), `python test_live.py`·`python track.py` |
