@@ -1,0 +1,45 @@
+# Secrets and local configuration
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+.aws/
+
+# Git, editor and agent metadata
+.git/
+.github/
+.agents/
+.codex/
+.idea/
+.vscode/
+
+# Host environments and generated files (rebuilt in Linux)
+**/.venv/
+**/venv/
+**/node_modules/
+frontend/dist/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/*.log
+.coverage
+htmlcov/
+
+# Development-only material and original photos
+tests/
+docs/
+scripts/
+workflows/
+DataBase/Original_Data/
+schedule_tracking.md
+requirements*.txt
+**/*.ipynb
+**/.DS_Store
+**/Thumbs.db
+
+# Intentionally include the complete local Chroma database and vector index.
+# Stop database writers before building to obtain a consistent snapshot.
+!DataBase/chroma_data/
+!DataBase/chroma_data/**
