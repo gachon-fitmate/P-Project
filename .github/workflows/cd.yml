@@ -121,7 +121,7 @@ jobs:
       - name: Configure verified SSH access
         env:
           SSH_KEY: ${{ secrets.GCE_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.GCE_KNOWN_HOSTS }}
+          KNOWN_HOSTS: ${{ secrets.GCE_HOST }}
         run: |
           set -euo pipefail
           [[ "$GCE_USERNAME" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
