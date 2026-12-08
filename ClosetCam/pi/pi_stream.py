@@ -1,21 +1,30 @@
 """The door camera on the Pi as an MJPEG stream, for live.py on any PC (no camweb, no server PC to set up):
-  Pi:  python3 pi_stream.py [--cam 2] [--port 8090] [--door 18 [--still 60]]   prints the address to give live.py
+  Pi:  python3 pi_stream.py [--cam 2] [--port 8090] [--door 18] [--still 60]   prints the address to give live.py
   PC:  python live.py --url "http://fitmate-pi.local:8090/stream?key=..." --side right
 live.py judges as with its own camera (models from match/, events.jsonl, the team DB when its env is set) and dials the
 stream again when Wi-Fi drops. The key (pi_stream_key.txt next to this file, made on the first run) keeps the camera
 off-limits to the rest of the network. Several PCs may watch at once; the camera is read once.
 --door: the reed switch on the closet door (GPIO, other wire to GND), as pi_cam.py: pictures go out only while it is open.
-A door left open (forgotten, or the switch come loose) goes quiet too once nothing has moved in view for --still s,
+With the door open the pictures always go out (12-08: no standby, it was slow to wake). --still N brings it back:
+a door left open (forgotten, or the switch come loose) goes quiet once nothing has moved in view for N s,
 and wakes at the next movement; the log says every 10 min how long it has been open. While quiet, one black frame a
 second goes out: viewers keep their connection, and live.py sees the garment gone and closes its last move.
 GET /incam?key=...&after=<unix time>: the inside camera's hanger events since then (incam_events.py via run_all.sh, its
 log) with this Pi's clock now, so live.py pairs them with its moves on its own clock (pair.py).
-GET /incam/snap?key=...&name=<an event's "photo">: that photo of the rail, taken 3 s after the door shut (jpg)."""
+GET /incam/snap?key=...&name=<an event's "photo">: that photo of the rail, taken 3 s after the door shut (jpg).
+GET /incam/now?key=...: the inside camera's newest frame (incam_events.py keeps it, ~2 a second while the door is open),
+X-Taken: when (unix time), for a person to watch. GET /incam/look?key=...: what the hanger models saw in the frame last
+looked at (~2 a second while the door is open: slots, hook boxes, each slot's status; incam_events.judged).
+ws://<pi>:8091/live?key=... (--ws-port): all of that for a person watching, pushed as it comes over one connection (a
+viewer that dials again when Wi-Fi drops, instead of an MJPEG <img> that just stops): binary b"D"+JPEG (the door, at most
+WS_FPS a second), b"I"+float64 when taken+JPEG (the inside camera), text the inside models' last look (JSON), and text
+{"door": "open"/"closed"} at the start and on every change (the switch, as this file goes by it)."""
 import argparse
 import json
 import re
 import secrets
 import socket
+import struct
 import sys
 import threading
 import time
@@ -31,10 +40,12 @@ from pi_cam import Door, magnet  # noqa: E402
 
 KEY_FILE = Path(__file__).resolve().with_name("pi_stream_key.txt")
 INCAM_LOG = Path(__file__).resolve().parent / "logs" / "incam.log"
-PAGES = ("/stream", "/incam", "/incam/snap")
+INCAM_NOW = (Path("/dev/shm") if Path("/dev/shm").is_dir() else INCAM_LOG.parent) / "fitmate_incam_now.jpg"  # incam_events.NOW
+PAGES = ("/stream", "/incam", "/incam/snap", "/incam/now", "/incam/look")
 LONG = 960  # long side sent, as pi_cam.py: >= every size the judge looks at
 BLACK = cv2.imencode(".jpg", np.zeros((540, LONG, 3), np.uint8))[1].tobytes()  # sent once a second while quiet
 OPEN_SAY = 600  # s: "the door has been open N min" this often
+WS_FPS = 15  # door frames a second to a watching person (live.py takes the full /stream): half the Wi-Fi
 
 
 class Gate:
@@ -42,7 +53,7 @@ class Gate:
     (something moved within `still` s) or "still" (nothing moving: left open). Movement: over `share` of a small grey
     picture changed by more than 25 levels against the one half a second before (a slow hand counts, sensor noise not)"""
 
-    def __init__(self, door=None, still=60., share=.005):
+    def __init__(self, door=None, still=0., share=.005):  # still 0: never quiet with the door open
         self.door, self.still, self.share = door, still, share
         self.ref = self.ref_t = None
         self.moved = self.opened = time.time()
@@ -54,8 +65,15 @@ class Gate:
         return True
 
     def __call__(self, t, small):
-        """-> "send" or "still" (the door open; small: this frame as small grey)"""
-        if self.ref is None or t - self.ref_t >= .5:
+        """-> "send" or "still" (the door open; small: this frame as small grey). While still, every frame is held against
+        the picture it went still on, not the one half a second before: a slow hand adds up and wakes it at once (against
+        a rolling half second it can stay under 25 levels the whole way in: 12-08, ~20 s to wake)"""
+        if not self.still:
+            return "send"
+        if self.ref is not None and t - self.moved >= self.still:
+            if np.mean(cv2.absdiff(small, self.ref) > 25) > self.share:
+                self.moved, self.ref, self.ref_t = t, small, t
+        elif self.ref is None or t - self.ref_t >= .5:
             if self.ref is not None and np.mean(cv2.absdiff(small, self.ref) > 25) > self.share:
                 self.moved = t
             self.ref, self.ref_t = small, t
@@ -79,6 +97,7 @@ class Grab(threading.Thread):
         if not self.cap.isOpened():
             raise SystemExit(f"카메라를 열 수 없습니다: {src}")
         self.jpg, self.n, self.new = None, 0, threading.Condition()
+        self.state = None  # "closed" / "send" / "still", as the log says it
         self.start()
 
     def run(self):
@@ -91,12 +110,12 @@ class Grab(threading.Thread):
             if not ok:
                 time.sleep(.5)
                 continue
-            now = "closed" if shut else self.gate(t, small(f))
+            now = "closed" if shut else self.gate(t, small(f)) if self.gate.still else "send"
             if now != state:
-                print(f"{time.strftime('%H:%M:%S')} " + {"closed": "문 닫힘: 보내기 멈춤",
+                print(f"{time.strftime('%H:%M:%S', time.localtime(t))}.{int(t % 1 * 1000):03d} " + {"closed": "문 닫힘: 보내기 멈춤",
                       "send": "움직임: 다시 보냄" if state == "still" else "문 열림: 보냄",
                       "still": f"문 열린 채 {self.gate.still:.0f}초 움직임 없음: 보내기 멈춤(움직이면 다시)"}[now], flush=True)
-                state = now
+                state = self.state = now
             m = 0 if shut or self.gate.door is None else int((t - self.gate.opened) // OPEN_SAY)
             if m > said:
                 print(f"{time.strftime('%H:%M:%S')} 문이 {m * OPEN_SAY // 60}분째 열려 있음", flush=True)
@@ -133,7 +152,7 @@ def hangers(log, after):
     return out
 
 
-def handler(grab, key, log=INCAM_LOG):
+def handler(grab, key, log=INCAM_LOG, now=INCAM_NOW):
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             u = urlparse(self.path)
@@ -141,15 +160,19 @@ def handler(grab, key, log=INCAM_LOG):
             if u.path not in PAGES or not secrets.compare_digest(q.get("key", [""])[0], key):
                 self.send_error(403 if u.path in PAGES else 404)
                 return
-            if u.path == "/incam/snap":
+            if u.path in ("/incam/snap", "/incam/now", "/incam/look"):
                 n = q.get("name", [""])[0]
-                f = log.parent / "snap" / n
-                if not re.fullmatch(r"\d{8}-\d{6}\.jpg", n) or not f.is_file():  # a bare name only: no other file
+                f = {"/incam/now": now, "/incam/look": now.with_suffix(".json")}.get(u.path, log.parent / "snap" / n)
+                if u.path == "/incam/snap" and not re.fullmatch(r"\d{8}-\d{6}\.jpg", n):  # a bare name only: no other file
+                    f = None
+                try:
+                    taken, b = f.stat().st_mtime, f.read_bytes()
+                except (AttributeError, OSError):
                     self.send_error(404)
                     return
-                b = f.read_bytes()
                 self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Type", "application/json" if u.path == "/incam/look" else "image/jpeg")
+                self.send_header("X-Taken", f"{taken:.3f}")
                 self.send_header("Content-Length", str(len(b)))
                 self.end_headers()
                 self.wfile.write(b)
@@ -188,20 +211,69 @@ def handler(grab, key, log=INCAM_LOG):
     return H
 
 
+def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
+    """a thread serving ws://0.0.0.0:<port>/live?key=... (see the top). Each viewer gets the newest of each, never a queue:
+    a slow link skips frames instead of falling behind"""
+    import asyncio
+    from websockets.asyncio.server import serve
+    from websockets.exceptions import ConnectionClosed
+    look = now.with_suffix(".json")
+
+    def changed(p, was):
+        try:
+            m = p.stat().st_mtime_ns
+            return (m, p.read_bytes()) if m != was else (was, None)
+        except OSError:
+            return was, None
+
+    async def viewer(ws):
+        if not secrets.compare_digest(parse_qs(urlparse(ws.request.path).query).get("key", [""])[0], key):
+            return await ws.close(1008, "key")
+        who = ws.remote_address[0]
+        print(f"{time.strftime('%H:%M:%S')} 실시간 보기 시작(ws): {who}", flush=True)
+        n, sent, im, lm, door = None, 0., None, None, None
+        try:
+            while True:
+                if grab.state and (d := "closed" if grab.state == "closed" else "open") != door:
+                    door = d
+                    await ws.send(json.dumps({"door": d}))
+                if grab.n != n and grab.jpg is not None and time.monotonic() - sent >= 1 / fps:
+                    n, sent = grab.n, time.monotonic()
+                    await ws.send(b"D" + grab.jpg)
+                im, b = changed(now, im)
+                if b:
+                    await ws.send(b"I" + struct.pack("<d", im / 1e9) + b)
+                lm, b = changed(look, lm)
+                if b:
+                    await ws.send(b.decode())
+                await asyncio.sleep(.02)
+        except ConnectionClosed:
+            pass
+        print(f"{time.strftime('%H:%M:%S')} 실시간 보기 끝(ws): {who}", flush=True)
+
+    async def main():
+        async with serve(viewer, "0.0.0.0", port, compression=None, max_size=2 ** 16):
+            await asyncio.Future()
+    threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cam", default="2", help="USB 카메라 번호(파이의 문 카메라: 2)나 영상 파일")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--door", type=int, default=None, help="문 자석 센서의 GPIO 번호(예: 18): 문이 열려 있을 때만 보냄")
     p.add_argument("--tail", type=float, default=1., help="문이 닫힌 뒤 더 보내는 초")
-    p.add_argument("--still", type=float, default=60., help="문이 열린 채 이만큼(초) 움직임이 없으면 멈춤(움직이면 다시)")
+    p.add_argument("--still", type=float, default=0., help="문이 열린 채 이만큼(초) 움직임이 없으면 멈춤(움직이면 다시). 0(기본): 대기 없음")
     p.add_argument("--move", type=float, default=.005, help="움직임으로 볼 바뀐 화면 비율(조명 깜빡임에 켜지면 올림)")
+    p.add_argument("--ws-port", type=int, default=8091, help="사람이 보는 실시간 화면(웹소켓) 포트, 0: 끔")
     a = p.parse_args()
     if not KEY_FILE.exists():
         KEY_FILE.write_text(secrets.token_urlsafe(12))
         KEY_FILE.chmod(0o600)
     key = KEY_FILE.read_text().strip()
     grab = Grab(a.cam, Gate(Door(magnet(a.door), tail=a.tail) if a.door is not None else None, a.still, a.move))
+    if a.ws_port:
+        push(grab, key, a.ws_port)
     host = socket.gethostname()
     print(f"PC에서: python live.py --url \"http://{host}.local:{a.port}/stream?key={key}\" --side right", flush=True)
     try:

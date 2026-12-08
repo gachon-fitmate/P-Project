@@ -85,7 +85,36 @@ python live.py --url "http://fitmate-pi.local:8090/stream?key=<파이가 알려 
 
 팀 DB는 저장소 맨 위 `.env`(GitHub에 없음, 팀원에게 받음)의 `SUPABASE_URL`·`SUPABASE_KEY`·`IMPORT_USER_ID`를 `live.py`·`camweb.py`가 시작할 때 읽어 연결합니다. DB를 건드리지 않고 시험하려면 PowerShell에서 `$env:FITMATE_NO_DB=1`을 먼저 실행합니다.
 
-창에 상자와 판정이 나옵니다(`q`로 끝, 창 없이: `--no-window`). key는 파이의 `~/fitmate/pi_stream_key.txt`(처음 실행 때 만들어짐, GitHub에 올리지 않음). `run_all.sh stream`은 `--door 18`로 띄워 문이 열려 있을 때만 화면을 보냅니다. 문을 열어 둔 채 가 버리면(또는 센서가 빠지면) 화면에 60초 동안 움직임이 없을 때 멈췄다가 움직이면 바로 다시 보내고(`--still`), 로그(`pi_stream.log`)에 10분마다 "문이 N분째 열려 있음"을 남깁니다. 멈춘 동안은 1초에 한 번 검은 화면을 보내 PC 연결이 끊기지 않고 마지막 동작도 마무리됩니다. 문이 닫혀도 카메라는 끄지 않고 받아 버리기만 합니다(12-04 측정: CPU 약 1%, 온도 변화 없음). 껐다 켜면 첫 장까지 0.7초가 걸려 문을 열자마자 꺼내는 장면을 놓칠 수 있어서이고, 지금은 열림 후 약 0.2초면 보냅니다. 내부 카메라는 `run_all.sh`처럼 파이에서 따로 돌립니다.
+창에 상자와 판정이 나옵니다(`q`로 끝, 창 없이: `--no-window`). key는 파이의 `~/fitmate/pi_stream_key.txt`(처음 실행 때 만들어짐, GitHub에 올리지 않음). `run_all.sh stream`은 `--door 18`로 띄워 문이 열려 있을 때만 화면을 보냅니다. 문이 열려 있는 동안은 움직임이 없어도 계속 보냅니다(12-08: 움직임 없을 때 멈추는 대기 상태는 다시 켜질 때 늦어서 기본으로 끔, `--still 60`이면 60초 움직임 없을 때 멈췄다가 움직이면 다시 보냄). 로그(`pi_stream.log`)에는 10분마다 "문이 N분째 열려 있음"을 남깁니다. 문이 닫힌 동안은 1초에 한 번 검은 화면을 보내 PC 연결이 끊기지 않고 마지막 동작도 마무리됩니다. 문이 닫혀도 카메라는 끄지 않고 받아 버리기만 합니다(12-04 측정: CPU 약 1%, 온도 변화 없음). 껐다 켜면 첫 장까지 0.7초가 걸려 문을 열자마자 꺼내는 장면을 놓칠 수 있어서이고, 지금은 열림 후 약 0.2초면 보냅니다. 내부 카메라는 `run_all.sh`처럼 파이에서 따로 돌립니다.
+
+### 카메라를 이름으로 골라 켜기 (`run_here.sh`, 지금 쓰는 방식)
+
+USB 카메라 번호는 꽂는 순서에 따라 바뀌어서, `run_here.sh`는 이름으로 찾습니다: 문 카메라 "USB Camera 1080P"(IMX662) → `pi_stream.py --door 18`, 내부 카메라 "USB HD Camera"(720p) → `incam_events.py`(그 번호를 넣은 `incam/hanger_pi_here.json`을 만들어 씀). 기록은 `logs/pi_stream.log`, `logs/incam.log`.
+
+```powershell
+scp pi\run_here.sh pi\restart_here.sh pi\pi_stream.py pi\incam_events.py fitmate-admin@fitmate-pi.local:fitmate/tools/
+```
+
+```powershell
+ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && cp tools/pi_stream.py tools/incam_events.py . && bash tools/restart_here.sh"
+```
+
+`restart_here.sh`는 돌고 있던 `run_here.sh`와 두 프로그램을 끄고 다시 켭니다(ssh를 끊어도 계속 돎). PC의 `closet_view.py`가 칸 박스를 저장한 뒤에도 이걸 부릅니다.
+
+### 파이가 내보내는 것 (`pi_stream.py`)
+
+| 주소 | 내용 |
+|---|---|
+| `http://파이:8090/stream?key=` | 문 카메라 MJPEG (`live.py --url`이 받음) |
+| `/incam?key=&after=` | 내부 카메라 이벤트(`incam_events.py`의 JSON 줄, `logs/incam.log`) |
+| `/incam/snap?key=&name=` | 문 닫히고 3초 뒤 찍은 칸 전체 사진 |
+| `/incam/now?key=` | 내부 카메라의 가장 최근 화면(JPEG, 긴 변 640, 찍은 시각은 `X-Taken` 헤더) |
+| `/incam/look?key=` | 내부 카메라 모델의 가장 최근 판정(JSON: `t`, 고리 상자 `hooks`, 칸마다 `slot`·`bounds`·`status`·`holds`) |
+| `ws://파이:8091/live?key=` | 위를 밀어 주는 웹소켓(`--ws-port`, 기본 8091): 바이너리 `D`+JPEG(문, 최대 초당 15장), `I`+찍은 시각(float64)+JPEG(내부), 텍스트 = 내부 판정 JSON 또는 `{"door": "open"/"closed"}`(붙을 때와 바뀔 때마다). 받는 쪽마다 종류별 최신 것만 보내서 느린 쪽이 밀리지 않음. key가 틀리면 1008로 닫음 |
+
+내부 카메라 화면·판정은 `incam_events.py`가 `/dev/shm`(RAM, SD 카드 아님)에 `fitmate_incam_now.jpg`·`.json`으로 통째 쓰고 바꿔 끼웁니다. 문이 열려 있는 동안 화면은 초당 약 10장, 판정은 초당 2번(`--fps`). 문이 닫혀 있으면 둘 다 멈춥니다.
+
+12-08 잰 값: 문 열림 → 보내기 시작 0.2초, 닫힘 → 멈춤 1.2초(꼬리 1초 포함), 칸 전체 사진은 닫히고 약 3.8초 뒤.
 
 ## ESP32 (옷장 LED)
 

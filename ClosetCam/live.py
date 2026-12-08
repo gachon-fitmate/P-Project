@@ -54,13 +54,30 @@ class Events:
     """boxes of held garments, frame by frame -> finished moves (action, start, end, [crops])"""
     def __init__(self, side):
         self.sign, self.tracks = 1 if side == "right" else -1, []
+        self.dt, self.last = SEE_EVERY, None  # s between the frames looked at, as they come (a slow CPU: ~0.4)
+
+    def pace(self):
+        """-> (GAP, MIN_SEEN) for the frames as they come: tuned at SEE_EVERY (10 a second), on a PC that looks at ~2.5 a
+        second 5 frames is 2 s in view and 0.7 s is under two frames, so a garment taken out in a second was never a move
+        (12-08 laptop: 0 of the session's moves; held to time, as at 10 a second: 6)"""
+        return max(GAP, 3 * self.dt), max(2, min(MIN_SEEN, round(MIN_SEEN * SEE_EVERY / self.dt)))
+
+    def reach(self):
+        """how far a garment may be from its last box and still be that one: .3 of the frame at 10 a second (it moves
+        ~.03 a frame); at ~0.4 s a frame a hand carrying it in goes ~.3 between looks (12-08: .28 -> .59 split one
+        put-in into two short tracks, neither far enough to be a move)"""
+        return min(.6, .3 * max(1, self.dt / .2))
 
     def step(self, t, boxes, bgr):
         """boxes: [(conf, (x0, y0, x1, y1) as a share of the frame)]"""
-        done = [k for k in self.tracks if t - k[-1][0] > GAP]
-        self.tracks = [k for k in self.tracks if t - k[-1][0] <= GAP]
+        if self.last is not None and 0 < t - self.last < 5:  # a pause (door shut, stream down) is not the pace
+            self.dt += (t - self.last - self.dt) * .1
+        self.last = t
+        gap = self.pace()[0]
+        done = [k for k in self.tracks if t - k[-1][0] > gap]
+        self.tracks = [k for k in self.tracks if t - k[-1][0] <= gap]
         for conf, b in sorted((q for q in boxes if q[0] >= CONF), reverse=True):  # a weak box (worn clothes) on a track bends its path
-            near = [k for k in self.tracks if k[-1][0] < t and (iou(k[-1][2], b) > .2 or dist(k[-1][2], b) < .3)]
+            near = [k for k in self.tracks if k[-1][0] < t and (iou(k[-1][2], b) > .2 or dist(k[-1][2], b) < self.reach())]
             k = max(near, key=lambda k: iou(k[-1][2], b), default=None)
             if k is None:
                 k = []
@@ -77,7 +94,7 @@ class Events:
         return [m for k in done if (m := self.move(k))]
 
     def move(self, k):
-        if len(k) < MIN_SEEN or max(c for _, c, _, _ in k) < STRONG:
+        if len(k) < self.pace()[1] or max(c for _, c, _, _ in k) < STRONG:
             return None
         n = max(2, len(k) // 10)  # where it was first and last, the surer boxes counting more
         a, z = (np.average([b for _, _, b, _ in q], 0, [c * c for _, c, _, _ in q]) for q in (k[:n], k[-n:]))

@@ -29,6 +29,13 @@ def test_gate():
     n.moved = 0
     assert [n(t, noise if t % 2 else FLAT) for t in range(0, 70, 1)][-1] == "still"  # sensor noise is no movement
     assert pi_stream.Gate(None).shut(0) is False      # no switch: never shut
+    off = pi_stream.Gate(lambda t: True)               # the default: no standby
+    assert [off(t, FLAT) for t in range(0, 600, 10)] == ["send"] * 60  # open 10 min, nothing moving: still out
+    slow = pi_stream.Gate(None, still=60)
+    slow.moved = 0
+    assert [slow(t / 15, FLAT) for t in range(0, 61 * 15)][-1] == "still"
+    woke = [slow(61 + i / 15, np.where(HAND > 100, 100 + 2 * i, 100).astype(np.uint8)) for i in range(40)]
+    assert "send" in woke and woke.index("send") <= 14  # a hand coming in 2 levels a frame: awake within ~1 s
 
 
 if __name__ == "__main__":

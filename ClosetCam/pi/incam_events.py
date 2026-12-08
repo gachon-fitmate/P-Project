@@ -12,6 +12,7 @@ in front of it for a moment does not). Run from ~/fitmate (run_all.sh does):
   venv/bin/python -u incam_events.py [--config incam/hanger_pi.json]"""
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -32,6 +33,37 @@ FPS = 2.
 FRESH = 10.  # s: the detector runs at least this often even when nothing seems to move
 SETTLE = CHECK * (SURE + 2)  # s after the last movement Clothes keeps looking (a change needs SURE looks to count)
 SNAPS = Path(__file__).resolve().parent / "logs" / "snap"
+# the newest frame looked at, small, for a person to watch (pi_stream /incam/now): in RAM, not the SD card
+NOW = (Path("/dev/shm") if Path("/dev/shm").is_dir() else SNAPS.parent) / "fitmate_incam_now.jpg"
+
+
+LOOK = NOW.with_suffix(".json")  # what the models saw in the frame last looked at (pi_stream /incam/look)
+
+
+def swap(path, data):
+    """write whole, then swap in: a reader never gets half of it"""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def judged(t, shape, slots, statuses, homes, known, hooks):
+    """one look -> LOOK: {"t", "slots": [{"slot", "bounds" (0-1), "status" (hanger_runtime's words this frame),
+    "holds" (what the hanger there settled on, or null)}], "hooks": [[x1, y1, x2, y2] 0-1, the hook detector's boxes]}"""
+    h, w = shape[:2]
+    return json.dumps({"t": round(t, 3), "hooks": [[round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4)]
+                                                    for x1, y1, x2, y2 in hooks],
+                       "slots": [{"slot": s.slot_id, "bounds": list(s.bounds), "status": statuses.get(s.slot_id),
+                                  "holds": known.get(s.slot_id) if homes[s.slot_id].occupied else None} for s in slots]}).encode()
+
+
+def keep(frame, long=640):
+    """frame -> NOW (written whole, then swapped in: a reader never gets half a picture)"""
+    k = long / max(frame.shape[:2])
+    ok, b = cv2.imencode(".jpg", cv2.resize(frame, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else frame,
+                         [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if ok:
+        swap(NOW, b.tobytes())
 
 
 class Snap:
@@ -150,7 +182,9 @@ def main():
                         read()
                     name = time.strftime("%Y%m%d-%H%M%S") + ".jpg"
                     SNAPS.mkdir(parents=True, exist_ok=True)  # ponytail: one ~100 KB photo per closing, never deleted
-                    cv2.imwrite(str(SNAPS / name), read())
+                    f = read()
+                    cv2.imwrite(str(SNAPS / name), f)
+                    keep(f)
                     say(time.time(), None, "snap", None, photo=name)
                 if shut:
                     was_open = False
@@ -159,16 +193,27 @@ def main():
                 if not was_open:  # as hanger_pi.py: each opening starts from the hangers there now
                     was_open, due = True, 0.
                     watcher.reset()
-                if stop.wait(max(0., due - time.monotonic())):  # a.fps looks a second, not as fast as the CPU goes
+                # a.fps looks a second, not as fast as the CPU goes; in between the camera is still read (~10 a second,
+                # for a person watching /incam/now, and its queue never holds old frames for the next look)
+                while time.monotonic() < due and not stop.is_set() and door():
+                    keep(read())
+                    stop.wait(.1)
+                if stop.is_set():
                     break
+                if not door():
+                    continue
                 due = time.monotonic() + 1 / a.fps
                 frame = read()
+                keep(frame)
                 now = time.monotonic()
                 clock = time.time() - now  # monotonic -> unix: when it happened, not when the watcher was sure
-                for x in watcher.observe_frame(frame, now)[1]:
+                statuses, moves = watcher.observe_frame(frame, now)
+                for x in moves:
                     say(clock + x.observed_since, x.slot_id, x.direction, x.state, **clothes.hanger(x))
                 for slot, way, state, since in clothes(frame, now) if now - seen["moved"] < SETTLE else ():
                     say(clock + since, slot, way, state)
+                swap(LOOK, judged(clock + now, frame.shape, watcher.analyzer.slots, statuses, watcher.homes, clothes.known,
+                                  [r.hook for r in seen.get("regions", [])]))
 
 
 if __name__ == "__main__":

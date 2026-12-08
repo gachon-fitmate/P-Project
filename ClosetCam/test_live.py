@@ -37,6 +37,11 @@ def test_live():
     for i, b in enumerate(way(FAR, NEAR)):
         got += both.step(i * .1, [(.8, b), (.9, (0, 0, .12, .3))], F)
     assert [m[0] for m in got + both.flush()] == ["in"]
+    slow = [None] * 30 + way(NEAR, FAR, 3) + [None] * 10                        # a slow PC (~0.4 s a frame): taken out in 1 s
+    assert [m[0] for m in play(slow, dt=.4)] == ["out"]
+    assert play([None] * 30 + [NEAR] + [None] * 10, dt=.4) == []     # one frame is still not a move
+    jump = [None] * 30 + [FAR, (.25, .5, .7, 1), (.6, .3, 1, .9), NEAR] + [None] * 10  # .35 between looks: still one garment
+    assert [m[0] for m in play(jump, dt=.4)] == ["in"]
     f = [[(.1, .2), (.12, .2)]]
     assert live.is_person((0, 0, .3, .6), f) and not live.is_person((.2, 0, .6, 1), f) and not live.is_person((0, 0, .9, 1), f)
 
