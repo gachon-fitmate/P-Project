@@ -1,0 +1,53 @@
+# Standalone production file; do not merge with docker-compose.yml.
+# Set P_PROJECT_API_IMAGE to a GHCR tag or immutable digest before running.
+# docker compose -f docker-compose.prod.yml up -d --wait
+# Default port is private to the host; use an authenticated proxy or SSH tunnel.
+name: p-project-prod
+
+services:
+  api:
+    image: "${P_PROJECT_API_IMAGE:?Set P_PROJECT_API_IMAGE to the GHCR image tag or digest}"
+    pull_policy: always
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8501"
+      CHROMA_MODE: persistent
+      CHROMA_PATH: /app/DataBase/chroma_data
+      # Keep localhost addresses for the image healthcheck.
+      ALLOWED_HOSTS: "localhost,127.0.0.1,${PUBLIC_HOST:-localhost}"
+      ALLOWED_ORIGINS: "${PUBLIC_ORIGIN:-http://localhost:8501}"
+      LANGFUSE_TRACING_ENVIRONMENT: production
+      LANGSMITH_AGENT_ENVIRONMENT: production
+    expose:
+      - "8501"
+    volumes:
+      - chroma-data:/app/DataBase/chroma_data
+    # Inherit the /healthz HEALTHCHECK from Dockerfile.
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  frontend:
+    image: "${P_PROJECT_FRONTEND_IMAGE:?Set P_PROJECT_FRONTEND_IMAGE to the GHCR frontend tag or digest}"
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROD_PORT:-8501}:8080"
+    # No runtime API keys or Chroma volume are passed to the frontend.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # Separate from the local project's volume. Image changes do not reset data.
+  # Back up before migrations; image rollback does not roll back this database.
+  chroma-data:

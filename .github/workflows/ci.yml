@@ -1,4 +1,4 @@
-﻿# P-Project CI 워크플로우
+# P-Project CI 워크플로우
 #
 # 이 파일이 하는 일: 코드가 push되거나 PR이 생성될 때 GitHub이 자동으로
 # "코드 품질 검사(lint) → 단위 테스트(test) → PR 결과 코멘트"를 실행합니다.
@@ -166,7 +166,8 @@ jobs:
   #     - uses: actions/checkout@v4
   #     - name: Validate with example settings only
   #       env:
-  #         P_PROJECT_IMAGE: ghcr.io/example/p-project:validation
+  #         P_PROJECT_API_IMAGE: ghcr.io/example/p-project-api:validation
+  #         P_PROJECT_FRONTEND_IMAGE: ghcr.io/example/p-project-frontend:validation
   #       run: |
   #         cp .env.example .env
   #         docker compose -f docker-compose.yml config --quiet
