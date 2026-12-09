@@ -3,6 +3,9 @@
     # 촬영 원본을 학습용 크롭으로 변환
     python -m vision.pipeline crop --src data/raw --dst data/crops
 
+    # 폰으로 찍은 사진을 학습 데이터로 가져오기 (원본 정리 + 크롭)
+    python -m vision.pipeline add 사진폴더
+
     # 사진 처리 결과 확인
     python -m vision.pipeline run front.jpg back.jpg --save out/
 """
@@ -10,15 +13,17 @@
 from __future__ import annotations
 
 import argparse
+import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from . import config
 from .crop import crop_garment
-from .dataset import load_image, scan
-from .detect import GarmentDetector, check_ready
+from .dataset import IMG_EXT, load_image, next_garment, scan
+from .detect import GarmentDetector, check_ready, pick_ready
 
 
 @dataclass
@@ -137,6 +142,90 @@ def crop_dataset(src, dst, remove_bg=True):
         print(f"미탐지 목록: {dst / 'missed.txt'}")
 
 
+def _natural(path):
+    """파일 이름 속 숫자를 수로 비교한다. photo_2 가 photo_10 보다 앞에 온다."""
+    return [int(token) if token.isdigit() else token for token in re.split(r"(\d+)", path.stem)]
+
+
+def _contact_sheet(rows, path, side=220):
+    """가져온 사진을 한 장에 모은다. 크롭을 만들지 못한 사진은 원본에 사유를 적어 둔다."""
+    columns = 8
+    sheet = Image.new("RGB", (columns * side, -(-len(rows) // columns) * (side + 18)), "white")
+    pen = ImageDraw.Draw(sheet)
+    for i, row in enumerate(rows):
+        x, y = (i % columns) * side, (i // columns) * (side + 18)
+        thumb = row["image"].copy()
+        thumb.thumbnail((side - 4, side - 4))
+        sheet.paste(thumb, (x + (side - thumb.width) // 2, y + 18))
+        pen.text((x + 4, y + 3), f"{row['garment']} {row['view']}" + ("" if row["ok"] else "  X"),
+                 fill="black" if row["ok"] else "red")
+        if not row["ok"]:
+            pen.rectangle((x + 1, y + 18, x + side - 2, y + side + 16), outline="red", width=3)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(path, quality=90)
+
+
+def add_photos(src, raw_dir=config.RAW_DIR, crop_dir=config.CROP_DIR, max_side=config.IMPORT_MAX_SIDE):
+    """폰으로 찍은 사진을 학습 데이터로 가져온다.
+
+    src 아래 종류 폴더(top/bottom/outer)에 옷마다 앞면, 뒷면 순서로 사진이 들어 있다고 본다.
+    옷마다 <번호>_<종류> 폴더를 새로 만들어 원본(긴 변을 max_side 로 줄인 것)을 raw_dir 에,
+    크롭을 crop_dir 에 둔다. 옷을 찾지 못했거나 촬영 기준에 못 미친 사진은 원본만 남기고 크롭은
+    만들지 않는다. src 의 파일은 건드리지 않고, 이미 가져온 사진은 다시 가져오지 않는다.
+    """
+    src, raw_dir, crop_dir = Path(src), Path(raw_dir), Path(crop_dir)
+    per_garment = len(config.VIEWS)
+    photos = {}
+    for category in config.CATEGORIES:
+        folder = src / category
+        files = sorted((f for f in folder.iterdir() if f.suffix.lower() in IMG_EXT), key=_natural) \
+            if folder.is_dir() else []
+        if len(files) % per_garment:
+            raise SystemExit(f"{folder}: 사진이 {len(files)}장입니다. 옷마다 "
+                             f"{', '.join(config.KOREAN[v] for v in config.VIEWS)} 순서로 한 장씩 있어야 합니다.")
+        photos[category] = files
+    if not any(photos.values()):
+        raise SystemExit(f"{src} 아래에 {', '.join(config.CATEGORIES)} 폴더와 사진이 있어야 합니다.")
+
+    known = {f.name for f in raw_dir.rglob("*") if f.is_file()} if raw_dir.is_dir() else set()
+    detector = GarmentDetector()
+    rows, skipped = [], 0
+    for category, files in photos.items():
+        for start in range(0, len(files), per_garment):
+            pair = files[start:start + per_garment]
+            if all(f"{f.stem}.jpg" in known for f in pair):
+                skipped += 1
+                continue
+            garment = next_garment(category, (raw_dir, crop_dir))
+            notes = []
+            for view, file in zip(config.VIEWS, pair):
+                img = load_image(file)
+                img.thumbnail((max_side, max_side))
+                out = raw_dir / garment / view
+                out.mkdir(parents=True, exist_ok=True)
+                img.save(out / f"{file.stem}.jpg", quality=92)
+
+                # 화면 끝에 걸친 후보는 옷을 든 사람의 팔이나 입고 있는 옷이라 고르지 않는다
+                det, ready, reason = pick_ready(detector.detect(img), img.size)
+                if ready:
+                    crop = crop_garment(img, det)
+                    out = crop_dir / garment / view
+                    out.mkdir(parents=True, exist_ok=True)
+                    crop.save(out / f"{file.stem}.jpg", quality=95)
+                rows.append({"garment": garment, "view": view, "ok": ready, "image": crop if ready else img})
+                notes.append(f"{config.KOREAN[view]} " + ("크롭" if ready else f"원본만 ({reason})"))
+            print(f"{garment}: {' / '.join(notes)}")
+
+    done = sum(r["ok"] for r in rows)
+    print(f"\n옷 {len(rows) // per_garment}벌, 사진 {len(rows)}장: 크롭 {done}장, 원본만 {len(rows) - done}장"
+          + (f" (이미 가져온 옷 {skipped}벌은 건너뜀)" if skipped else ""))
+    if rows:
+        sheet = config.ROOT / "out" / "add" / f"{time.strftime('%Y%m%d_%H%M%S')}.jpg"
+        _contact_sheet(rows, sheet)
+        print(f"한눈에 보기: {sheet}")
+    return rows
+
+
 def main():
     p = argparse.ArgumentParser(description="의류 등록 전처리")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -145,6 +234,9 @@ def main():
     c.add_argument("--src", default=str(config.RAW_DIR))
     c.add_argument("--dst", default=str(config.CROP_DIR))
     c.add_argument("--keep-bg", action="store_true", help="배경을 지우지 않고 박스만 자른다")
+
+    a = sub.add_parser("add", help="폰으로 찍은 사진을 학습 데이터로 가져오기")
+    a.add_argument("src", help="top/bottom/outer 폴더에 옷마다 앞면, 뒷면 순서로 사진을 담아 둔 폴더")
 
     r = sub.add_parser("run", help="사진을 처리하고 결과를 출력")
     r.add_argument("images", nargs="+")
@@ -158,6 +250,9 @@ def main():
     args = p.parse_args()
     if args.cmd == "crop":
         crop_dataset(args.src, args.dst, remove_bg=not args.keep_bg)
+        return
+    if args.cmd == "add":
+        add_photos(args.src)
         return
 
     pipe = Pipeline(args.weights)

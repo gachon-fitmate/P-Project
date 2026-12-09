@@ -73,16 +73,25 @@ def _area(box):
     return max(0, x2 - x1) * max(0, y2 - y1)
 
 
+def _size(detection):
+    """옷이 사진에서 차지하는 넓이. 마스크가 있으면 옷으로 칠해진 픽셀 수, 없으면 박스 넓이."""
+    if detection.mask is not None:
+        return int(detection.mask.sum())
+    return _area(detection.box)
+
+
 def pick_target(detections, image_size, how=config.PICK):
     """여러 후보 중 등록 대상을 고른다.
 
     사용자가 옷을 몸 앞에 들고 찍으면 입고 있는 옷도 함께 잡힐 수 있다. 들고 있는 옷이
-    카메라에 더 가깝고 크게 찍히므로 기본값은 가장 큰 박스다.
+    카메라에 더 가깝고 크게 찍히므로 기본값은 가장 큰 옷이다.
+    크기는 박스가 아니라 마스크 넓이로 잰다. 입고 있는 옷은 들고 있는 옷에 가려 소매 같은
+    조각만 보이는데, 박스는 그 조각들을 모두 둘러싸서 들고 있는 옷의 박스보다 커지기도 한다.
     """
     if not detections:
         return None
     if how == "largest":
-        return max(detections, key=lambda d: _area(d.box))
+        return max(detections, key=_size)
     if how == "conf":
         return max(detections, key=lambda d: d.conf)
     if how == "center":

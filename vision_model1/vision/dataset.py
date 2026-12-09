@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,6 +59,15 @@ def scan(root):
     if ignored:
         print(f"[dataset] 이름 규칙에 맞지 않아 제외: {', '.join(ignored)}")
     return samples
+
+
+def next_garment(category, roots=(config.RAW_DIR, config.CROP_DIR)):
+    """새로 추가할 옷의 폴더 이름. 이미 있는 <번호>_<종류> 폴더의 가장 큰 번호 다음 번호를 붙인다."""
+    numbers = [int(match.group(1))
+               for root in roots if Path(root).is_dir()
+               for folder in Path(root).iterdir()
+               if folder.is_dir() and (match := re.match(r"(\d+)_", folder.name))]
+    return f"{max(numbers, default=0) + 1:02d}_{category}"
 
 
 def scan_flat(root):
