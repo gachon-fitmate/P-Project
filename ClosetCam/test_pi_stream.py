@@ -1,6 +1,12 @@
-"""pi/pi_stream.Gate: door switch + movement -> what goes out, with a made-up switch, clock and pictures (no Pi needed)"""
+"""pi/pi_stream.Gate: door switch + movement -> what goes out, with a made-up switch, clock and pictures; push(): the
+websocket's &only=door (the ClosetLight phone app) gets door lines and no pictures (no Pi needed)"""
+import asyncio
+import socket
 import sys
+import tempfile
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -38,6 +44,35 @@ def test_gate():
     assert "send" in woke and woke.index("send") <= 14  # a hand coming in 2 levels a frame: awake within ~1 s
 
 
+def test_only_door():
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    grab = SimpleNamespace(state="closed", n=1, jpg=b"\xff\xd8jpg")
+    pi_stream.push(grab, "k", port, now=Path(tempfile.mkdtemp()) / "now.jpg")
+    time.sleep(.5)
+
+    async def main():
+        from websockets.asyncio.client import connect
+        async with connect(f"ws://127.0.0.1:{port}/live?key=k&only=door") as ws:
+            assert await ws.recv() == '{"door": "closed"}'
+            grab.state, grab.n = "send", 2
+            assert await asyncio.wait_for(ws.recv(), 2) == '{"door": "open"}'
+            grab.state = "still"  # open, nothing moving: still "open", no new line
+            try:
+                m = await asyncio.wait_for(ws.recv(), .5)
+                raise AssertionError(f"sent with only=door: {m[:10]!r}")
+            except asyncio.TimeoutError:
+                pass
+            grab.state = "closed"
+            assert await asyncio.wait_for(ws.recv(), 2) == '{"door": "closed"}'
+        async with connect(f"ws://127.0.0.1:{port}/live?key=k") as ws:  # a person watching still gets the pictures
+            got = {await asyncio.wait_for(ws.recv(), 2) for _ in range(2)}
+            assert b"D\xff\xd8jpg" in got, got
+    asyncio.run(main())
+
+
 if __name__ == "__main__":
     test_gate()
+    test_only_door()
     print("ok")
