@@ -90,6 +90,7 @@ python live.py --url "http://fitmate-pi.local:8090/stream?key=<파이가 알려 
 ### 카메라를 이름으로 골라 켜기 (`run_here.sh`, 지금 쓰는 방식)
 
 USB 카메라 번호는 꽂는 순서에 따라 바뀌어서, `run_here.sh`는 이름으로 찾습니다: 문 카메라 "USB Camera 1080P"(IMX662) → `pi_stream.py --door 18`, 내부 카메라 "USB HD Camera"(720p) → `incam_events.py`(그 번호를 넣은 `incam/hanger_pi_here.json`을 만들어 씀). 기록은 `logs/pi_stream.log`, `logs/incam.log`.
+두 프로그램은 꺼지면 5초 뒤 카메라 번호를 다시 찾아 새로 켭니다. 카메라 USB가 빠졌다 다시 잡히면 번호가 바뀌기 때문입니다(12-09 17:07에 둘 다 그랬음). 그래서 `pi_stream.py`는 카메라를 5초 동안 못 읽으면 스스로 끝납니다. 카메라가 빠져 있는 동안에는 5초마다 다시 찾습니다.
 
 ```powershell
 scp pi\run_here.sh pi\restart_here.sh pi\pi_stream.py pi\incam_events.py fitmate-admin@fitmate-pi.local:fitmate/tools/

@@ -19,3 +19,4 @@ fitmate_local.tar
 *.mp4
 events.jsonl
 .env
+kernel.errors.txt

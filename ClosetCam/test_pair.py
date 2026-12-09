@@ -52,6 +52,34 @@ def test_pair():
     d, g, _ = run([("in", 0, 2, "A"), ("out", 100, 103, "B")],
                   [(20, 6, "on", "with_clothes"), (60, 1, "out", "no_hanger", "empty_hanger"), (90, 7, "off", "empty_hanger")], 300)
     assert d == [("A", 6), ("B", 7)] and g == []
+    # 12-08: a 입고 judged 33 s after it ended, its hanger hung 1 s after: seen() at once keeps the hanger waiting for it
+    p = Pair()
+    p.seen("in", 10, 12.8)
+    p.hanger(13.9, 8, "in", "with_clothes")
+    assert p.settle(40) == ([], [])  # without seen(): given up as 옷걸이만 (13.9 < 40 - 10 - 8)
+    p.move("in", 10, 12.8, name="U2")
+    d, g = p.settle(46)
+    assert [(m["name"], h["slot"]) for m, h in d] == [("U2", 8)] and g == [] and "pending" not in d[0][0]
+    # thrown away by judging (not a garment): drop() and the hanger is left over as before; drop() after move() does nothing
+    p = Pair()
+    p.seen("in", 10, 12.8)
+    p.hanger(13.9, 8, "in", "with_clothes")
+    p.drop("in", 10, 12.8)
+    d, g = p.settle(40)
+    assert d == [] and [h["slot"] for h in g] == [8]
+    p = Pair()
+    p.seen("out", 5, 6)
+    p.move("out", 5, 6, name="X")
+    p.drop("out", 5, 6)
+    assert [m["name"] for m, _ in p.settle(1000)[0]] == ["X"]
+    # a move later behind one still judged waits; at the very end (inf) one never judged is dropped, the rest settle
+    p = Pair()
+    p.seen("in", 0, 2)
+    p.move("in", 5, 7, name="B")
+    p.hanger(9, 3, "in", None)
+    assert p.settle(500) == ([], [])
+    d, _ = p.settle(float("inf"))
+    assert [(m["name"], h and h["slot"]) for m, h in d] == [("B", 3)]
 
 
 if __name__ == "__main__":

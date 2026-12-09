@@ -5,7 +5,7 @@ Any camera whose picture has the closet on its left or right edge and the user o
   python live.py --url "http://fitmate-pi.local:8090/stream?key=..."   the Pi's door camera (pi/pi_stream.py), no camweb
   python live.py --state                           what is in the closet, what is out, and since when
   python live.py --resolve U2 이름|미등록            settle an unsure garment"""
-import argparse, json, queue, shutil, struct, sys, threading, time, urllib.request
+import argparse, json, os, queue, shutil, struct, sys, threading, time, urllib.request
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -48,6 +48,33 @@ def best(k, n=5):
     """the clearest, fullest view in each fifth of the move"""
     good = lambda x: x[1] * min(1, (x[2][2] - x[2][0]) * (x[2][3] - x[2][1]) / .15) ** .5
     return [max(p, key=good)[3] for i in np.array_split(np.arange(len(k)), min(n, len(k))) if (p := [k[j] for j in i if k[j][3].size])]
+
+
+class Still:
+    """garment boxes that do not move: a TV or a picture the 26 takes for a garment (12-09: the dark TV left of the door,
+    0.84-0.96, ~2000 frames in 15 min; a garment carried past it could be joined to its track). A box seen again where it
+    first was (IoU >= same with that first box, not the last one: a slow garment drifts off it) for `after` s is furniture
+    from then on, until it has not been seen for `forget` s. Seen without a break over `gap` s, or the time starts again: a
+    garment taken out and put back past the same place 4 s later is not furniture (12-08 22:16). A garment held still that
+    long drops out too and comes back the moment it moves. __call__(t, boxes [(conf, box)]) -> [True for each box that is still]"""
+
+    def __init__(self, after=3., forget=20., same=.8, gap=1.5):
+        self.after, self.forget, self.same, self.gap, self.kept = after, forget, same, gap, []  # [first box, since, last seen]
+
+    def __call__(self, t, boxes):
+        self.kept = [k for k in self.kept if t - k[2] < self.forget]
+        out = []
+        for _, b in boxes:
+            k = max(self.kept, key=lambda k: iou(k[0], b), default=None)
+            if k is None or iou(k[0], b) < self.same:
+                self.kept.append([b, t, t])
+                out.append(False)
+            else:
+                if t - k[2] > self.gap:
+                    k[1] = t
+                k[2] = t
+                out.append(t - k[1] >= self.after)
+        return out
 
 
 class Events:
@@ -202,6 +229,66 @@ def registered(cid=None, bg="rembg"):
     return out
 
 
+def refresh(t, cid=None, bg="rembg"):
+    """the team DB's garments as they are now, before a move is compared (12-09: a garment registered on the tablet page
+    stayed unknown until live.py started again). Nothing changed: one REST call (db.pull fetches only new or changed photos);
+    a new garment's photos are embedded once (registered(), kept in doorcam/emb). Garments already known keep their in/out as
+    the move log says (live.py writes it to the DB itself); a new one starts as the DB says. DB off or unreachable: the list
+    as it was. -> (keys added, keys gone)"""
+    if not db.on():
+        return set(), set()
+    try:
+        db.pull([d.name for d in MINE.glob("*")])
+    except Exception as x:  # the cache stays as it was
+        print("DB 다시 받기 실패, 지금 목록으로 판정:", type(x).__name__, str(x)[:120], flush=True)
+        return set(), set()
+    now = registered(cid, bg)
+    added, gone = now.keys() - t.registered.keys(), t.registered.keys() - now.keys()
+    t.registered = now  # a photo changed in the DB: its embeddings too
+    if added or gone:
+        t.same0, t.inside0 = match.twins(now), inside(cid)
+        print(f"DB 옷 바뀜: 새로 {', '.join(sorted(added)) or '-'} / 빠짐 {', '.join(sorted(gone)) or '-'} (지금 {len(now)}벌)", flush=True)
+    if added:
+        late(t, *t.recheck(added, time.time() - RECHECK))
+    return added, gone
+
+
+RECHECK = 30 * 60  # s: unregistered moves this recent are compared again with a garment that has just appeared in the DB
+REFRESH = 60.  # s: the DB is looked at this often between moves too, so a late registration settles without the next move
+
+
+def slot_of(out, item):
+    """the rail slot pairs.jsonl last hung `item` on, None if it was not paired or was taken out after"""
+    f, slot = Path(out) / "pairs.jsonl", None
+    for l in f.read_text(encoding="utf-8").splitlines() if f.exists() else []:
+        v = json.loads(l)
+        if v.get("garment") == item:
+            slot = v.get("slot") if v.get("action") == "in" else None
+    return slot
+
+
+def late(t, sure, maybe):
+    """Track.recheck's results -> the screen, events.jsonl and the DB: an unregistered garment that turned out to be one just
+    registered gets that garment's in/out (its last move) and slot (pairs.jsonl) written as if it had been known then"""
+    for item, key, p in sure:
+        e = next(e for e in t.moves()[::-1] if e["item"] == key)
+        slot = slot_of(t.out, item) if e["action"] == "in" else None
+        print(f"정정: {item} → {key} ({p:.2f}, 나중에 등록된 옷) · {'입고' if e['action'] == 'in' else '출고'}"
+              + (f" · {slot}번 칸" if slot else ""), flush=True)
+        cols = []
+        if db.on():
+            try:
+                cols = db.push(e) + (db.place(key, slot) if slot else [])
+            except Exception as x:  # it is in track.jsonl anyway
+                print("DB 기록 실패:", type(x).__name__, x, flush=True)
+        log({"time": stamp(time.time()), "type": "정정", "was": item, "result": REGISTERED, "garment": key, "db_id": db.ids().get(key),
+             "p": p, "action": e["action"], "move_time": e["to"], "slot": slot, "crop": served(t.out, e["crop"]) if e.get("crop") else None, "db": cols})
+    for item, keys in maybe:
+        print(f"정정: {item} 는 {', '.join(keys)} 일 수 있음 (나중에 등록된 옷)", flush=True)
+        log({"time": stamp(time.time()), "type": "정정", "was": item, "result": UNSURE, "garment": item, "candidates": keys,
+             "db_ids": [db.ids().get(k) for k in keys]})
+
+
 def add(name, files):
     ims = [imread(f) for f in files if Path(f).exists()]
     if len(ims) != 3 or any(i is None for i in ims):
@@ -226,6 +313,61 @@ def yolo(f=None):
     return YOLO(str(f or HELD))
 
 
+OV = ROOT / "models" / "openvino"  # OpenVINO copies of held/pose, one per input shape (made on this PC, never on GitHub)
+
+
+def shape(h, w, size, stride=32):
+    """the input ultralytics gives an h x w frame at imgsz `size` (letterbox, sides rounded up to the stride): 720p -> 384x640"""
+    r = size / max(h, w)
+    return tuple(int(-(-round(v * r) // stride) * stride) for v in (h, w))
+
+
+@lru_cache(None)
+def fast(f, hw):
+    """f (a .pt) -> (its OpenVINO copy for input hw, device), made the first time it is asked for (~5 s), or None: the .pt
+    then (FITMATE_OV=0, no openvino, or it failed). 12-08, i5-10210U, 720p: held 163 ms (torch) -> 50 ms on the CPU's own
+    Intel GPU (143 on its CPU), pose 100 -> 37, the same boxes. FITMATE_OV=cpu: not the GPU. The GPU compiles each one the
+    first time (~40 s), then reads it from models/openvino/cache (~4 s)"""
+    want = os.environ.get("FITMATE_OV", "")
+    if want == "0":
+        return None
+    try:
+        import openvino
+        from ultralytics import YOLO
+        f, d = Path(f), OV / f"{hw[0]}x{hw[1]}"
+        m = d / f"{f.stem}_openvino_model"
+        if not (m / "metadata.yaml").exists() or (m / "metadata.yaml").stat().st_mtime < f.stat().st_mtime:  # none yet, or a newer .pt
+            print(f"OpenVINO로 바꾸는 중: {f.name} ({hw[0]}x{hw[1]})", flush=True)
+            d.mkdir(parents=True, exist_ok=True)
+            shutil.copy(f, d / f.name)  # export writes next to the weights: here, not in match/
+            YOLO(str(d / f.name)).export(format="openvino", imgsz=list(hw), verbose=False)
+            (d / f.name).unlink()
+        if not getattr(openvino.Core, "cached", False):  # ultralytics compiles without OpenVINO's cache: ~40 s a model on the
+            init = openvino.Core.__init__                  # Intel GPU at every start; with it ~4 s after the first time
+
+            def cached(self, *a, **k):
+                init(self, *a, **k)
+                self.set_property({"CACHE_DIR": str(OV / "cache")})
+            openvino.Core.__init__, openvino.Core.cached = cached, True
+        dev = "xpu" if want != "cpu" and "GPU" in openvino.Core().available_devices else "cpu"  # ultralytics: xpu = Intel GPU
+        y = YOLO(str(m), task=yolo(f).task)
+        y(np.zeros((*hw, 3), np.uint8), imgsz=list(hw), verbose=False, device=dev)  # the GPU compiles it now, not mid-move
+        print(f"OpenVINO 사용: {f.name} {hw[0]}x{hw[1]} {dev}", flush=True)
+        return y, dev
+    except Exception as e:
+        print(f"OpenVINO 안 씀 ({f.name}은 .pt로):", type(e).__name__, str(e)[:200], flush=True)
+        return None
+
+
+def detect(f, bgr, size, conf):
+    """yolo(f) on one frame, through its OpenVINO copy when there is one"""
+    hw = shape(*bgr.shape[:2], size)
+    o = fast(str(f), hw)
+    if o is None:
+        return yolo(f)(bgr, imgsz=size, conf=conf, verbose=False)[0]
+    return o[0](bgr, imgsz=list(hw), conf=conf, verbose=False, device=o[1])[0]
+
+
 def is_person(b, faces):
     """a box around a face is the user, not a garment; a wide one may be a garment held up beside the face.
     faces: per person, the (x, y) of the nose, eyes and ears that were seen"""
@@ -243,10 +385,10 @@ def see(bgr, size, held=None):
 
 def _see(bgr, size, held):
     h, w = bgr.shape[:2]
-    b = yolo(held)(bgr, imgsz=size, conf=.2, verbose=False)[0].boxes
+    b = detect(held or HELD, bgr, size, .2).boxes
     out = [(int(c), float(s), (x[0] / w, x[1] / h, x[2] / w, x[3] / h)) for c, s, x in zip(b.cls, b.conf, b.xyxy.tolist())]
     if any(c == 0 for c, _, _ in out):
-        r = yolo(POSE)(bgr, imgsz=640, conf=.25, verbose=False)[0]
+        r = detect(POSE, bgr, 640, .25)
         faces = [[(x / w, y / h) for (x, y), k in zip(xy[:5], cf[:5]) if k > .5] for xy, cf in zip(r.keypoints.xy.tolist(), r.keypoints.conf.tolist())] if len(r.boxes) else []
         out = [d for d in out if d[0] != 0 or not is_person(d[2], faces)]
     return out
@@ -379,12 +521,15 @@ def rail(out, look=None):
     return seen
 
 
-def paired(out):
-    """-> said(done, gone): prints pair.Pair's results, keeps them in <out>/pairs.jsonl, a hung DB garment's slot -> the DB"""
+def paired(out, real=lambda item: item):
+    """-> said(done, gone): prints pair.Pair's results, keeps them in <out>/pairs.jsonl, a hung DB garment's slot -> the DB.
+    real: Track.real, for a U settled as a garment registered later (recheck) before its pairing came"""
     word = {"in": "입고", "out": "출고"}
 
     def said(done, gone):
         for m, h in done:
+            if real(m["item"]) != m["item"]:
+                m = {**m, "item": real(m["item"]), "kind": REGISTERED}
             ref = m["end"] if m["action"] == "in" else m["start"]
             if h:
                 print(f"짝: {word[m['action']]} · {m['item']} ↔ {h['slot']}번 칸 ({h['t'] - ref:+.0f}초)", flush=True)
@@ -471,8 +616,8 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
         if not f.exists() or f.stat().st_size < 10_000:  # a Git LFS pointer, not the file
             raise SystemExit(f"모델 파일이 없습니다: {f.name}  ->  git lfs install 후 git lfs pull 을 실행하세요.")
     print("모델 여는 중...", flush=True)
-    for f in (held, POSE):
-        yolo(f)(np.zeros((720, 1280, 3), np.uint8), verbose=False)  # load now, not at the first garment
+    for f, at in ((held, size), (POSE, 640)):  # load now, not at the first garment (720p: the door cameras' frames)
+        detect(f, np.zeros((720, 1280, 3), np.uint8), at, .2)
     match.nets()
     if db.on() and closet is None:
         try:
@@ -482,8 +627,9 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
     mine = registered(cid, reg_bg) if closet is None else closet
     t = Track(mine, out, match.decide, match.MARGIN, match.twins(mine), inside(cid) if closet is None else None)
     print(f"등록된 옷 {len(t.registered)}벌. 시작합니다.", flush=True)
-    hang, said, quit_ = (pair.Pair(), paired(out), threading.Event()) if incam else (None, None, None)
-    ev, todo, lines = Events(side), queue.Queue(), [f"등록 {len(t.registered)}벌 · 옷장은 {'오른쪽' if side == 'right' else '왼쪽'} · q: 종료"]
+    hang, said, quit_ = (pair.Pair(), paired(out, t.real), threading.Event()) if incam else (None, None, None)
+    busy = threading.Lock()  # Track is changed by the judging thread and by the DB check between moves
+    ev, still, todo, lines = Events(side), Still(), queue.Queue(), [f"등록 {len(t.registered)}벌 · 옷장은 {'오른쪽' if side == 'right' else '왼쪽'} · q: 종료"]
 
     def judge():
         while (job := todo.get()) is not None:
@@ -500,7 +646,10 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
                     print(f"옷이 아니어서 버림: {name} ({ok.sum()}/{len(ok)}장)", flush=True)
                     event(out, held, action, start, end, name, garment_frames=f"{ok.sum()}/{len(ok)}", cut=cut, reg_bg=reg_bg, **seqs)
                     continue
-                e = t.move(action, [x[ok] for x in frames], start, end, crop=name)
+                with busy:
+                    if closet is None:  # garments registered since the start (the tablet page, the app) count from this move on
+                        refresh(t, cid, reg_bg)
+                    e = t.move(action, [x[ok] for x in frames], start, end, crop=name)
                 if e is None:  # the same garment going the same way again: still that move
                     continue
                 print(line(e), flush=True)
@@ -516,10 +665,23 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
             except Exception as x:  # one bad move must not end the watch
                 print("판정 실패:", type(x).__name__, x, flush=True)
             finally:
+                if hang:  # not a garment, the same move again, or failed: no longer waited for (judged: already filled in)
+                    hang.drop(action, start, end)
                 todo.task_done()
+
+    def check():  # between moves: a garment registered late settles the U it was called without waiting for the next move
+        while not stop.wait(REFRESH):
+            try:
+                with busy:
+                    refresh(t, cid, reg_bg)
+            except Exception as x:
+                print("DB 확인 실패:", type(x).__name__, x, flush=True)
 
     w = threading.Thread(target=judge, daemon=True)
     w.start()
+    stop = threading.Event()
+    if closet is None and db.on():
+        threading.Thread(target=check, daemon=True).start()
     if incam:
         Path(out).mkdir(parents=True, exist_ok=True)
         ins = threading.Thread(target=inside_camera, args=(incam, hang, said, quit_, rail(out)), daemon=True)
@@ -545,10 +707,16 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
             # pi_stream's black frame (door shut / left open with nothing moving): nothing in view, which closes the last
             # move. Not shown to the detector: on pure black it still finds a garment at .94
             dets = [] if bgr.max() < 16 else see(bgr, size, held)
+            held_ = [(i, s, b) for i, (c, s, b) in enumerate(dets) if c == 0]
+            fixed = still(now, [(s, b) for _, s, b in held_])  # a TV taken for a garment: no move, no track to join
             boxes.write(json.dumps({"seq": n, "camera": camera, "time": stamp(now), "frame": round(now, 3), **({"lost": lost} if lost > 0 else {}),
-                                    "boxes": [[NAMES[c], round(q, 3), *(round(x, 4) for x in b)] for c, q, b in dets]}, ensure_ascii=False) + "\n")
+                                    "boxes": [[NAMES[c], round(q, 3), *(round(x, 4) for x in b)] for c, q, b in dets],
+                                    **({"still": [i for (i, _, _), f in zip(held_, fixed) if f]} if any(fixed) else {})},
+                                   ensure_ascii=False) + "\n")
             boxes.flush()
-            for m in ev.step(now, [(s, b) for c, s, b in dets if c == 0], bgr):
+            for m in ev.step(now, [(s, b) for (_, s, b), f in zip(held_, fixed) if not f], bgr):
+                if hang:  # the inside camera's events in its window wait while it is judged
+                    hang.seen(*m[:3])
                 todo.put(numbered(m))
                 if on_move:
                     on_move(*m[:3])
@@ -566,9 +734,12 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
         boxes.close()
         frames.close()
         for m in ev.flush():
+            if hang:
+                hang.seen(*m[:3])
             todo.put(numbered(m))
         todo.put(None)
         w.join()
+        stop.set()
         if incam:  # what is still waiting pairs with what has come so far
             quit_.set()
             ins.join(6)

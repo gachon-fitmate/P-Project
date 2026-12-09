@@ -9,6 +9,7 @@ numpy
 pillow
 rembg
 onnxruntime
+openvino>=2024.0
 requests
 fastapi
 uvicorn[standard]
