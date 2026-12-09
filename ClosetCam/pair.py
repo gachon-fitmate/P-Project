@@ -26,10 +26,32 @@ class Pair:
     def window(self, m):
         return (m["end"] - self.before, m["end"] + self.after) if m["action"] == "in" else (m["start"] - self.after, m["start"] + self.before)
 
+    def seen(self, action, start, end):
+        """a door move found, not judged yet: hanger events in its window wait for it (judging took ~35 s on the laptop,
+        12-08: a hanger hung 1 s after a 입고 was given up as 옷걸이만 18 s later, before the move came). move() with the same
+        action, start and end fills it in; drop() forgets it (not a garment, the same move again, judging failed)"""
+        with self.lock:
+            self.moves.append({"action": action, "start": start, "end": end, "pending": True})
+
+    def _pending(self, action, start, end):
+        return next((m for m in self.moves if m.get("pending") and (m["action"], m["start"], m["end"]) == (action, start, end)), None)
+
     def move(self, action, start, end, **info):
         """a door move: action "in"/"out", start/end unix time; info comes back with its result"""
         with self.lock:
-            self.moves.append({"action": action, "start": start, "end": end, **info})
+            m = self._pending(action, start, end)
+            if m is None:
+                self.moves.append({"action": action, "start": start, "end": end, **info})
+            else:
+                m.update(info)
+                del m["pending"]
+
+    def drop(self, action, start, end):
+        """a move seen() that judging threw away (nothing if move() already filled it in)"""
+        with self.lock:
+            m = self._pending(action, start, end)
+            if m is not None:
+                self.moves.remove(m)
 
     def hanger(self, t, slot, way, state=None, was=None):
         """the inside camera at time t on rail slot `slot`: way "in"/"out" a hanger came / went, "on"/"off" clothes put on /
@@ -46,6 +68,11 @@ class Pair:
             done = []
             while self.moves:
                 m = self.moves[0]
+                if m.get("pending"):  # still being judged: it and every later move wait (at the very end it is dropped)
+                    if now < float("inf"):
+                        break
+                    self.moves.pop(0)
+                    continue
                 a, z = self.window(m)
                 h = min((h for h in self.hangers if h["dir"] in WAYS[m["action"]] and a <= h["t"] <= z), key=lambda h: h["t"], default=None)
                 if now < (h["t"] if h else z) + self.slack:

@@ -161,10 +161,10 @@ function insideShow(){
   $("insidet").textContent= !insideT?"· 화면 없음": age<3?"· 실시간":`· ${age<120?Math.round(age)+"초":Math.round(age/60)+"분"} 전 화면 (문 닫힘)`;
   drawLook();
   // the door decides, as for the inside camera itself: open = judging, shut = stopped
-  const live=look && Date.now()/1000-look.t<3, busy=live && look.slots.filter(s=>/Hook |Checking/.test(s.status||""));
+  const live=look && Date.now()/1000-look.t<3, busy=live && (look.slots||[]).filter(s=>/Hook |Checking/.test(s.status||""));
   const shut=doorState==="closed";
   $("inbadge").textContent= shut?"판정 중지 (문 닫힘)": !doorState?"연결 중": !live?"판정 중 · 모델 준비 중":
-    busy.length? "판정 중 · "+busy.map(s=>`${s.slot}번 ${words(s.status)}`).join(" · ") : `판정 중 · 고리 ${look.hooks.length}개`;
+    busy.length? "판정 중 · "+busy.map(s=>`${s.slot}번 ${words(s.status)}`).join(" · ") : `판정 중 · 고리 ${(look.hooks||[]).length}개`;
   $("inbadge").className="badge"+(shut||!doorState?"":busy.length?" judge":" see");
 }
 (function live(){
@@ -186,8 +186,12 @@ function doorShow(){
   const s=lastS||{events:[],judging:false};
   const c=$("cv"), g=fit(c), fresh=dets && Date.now()/1000-dets.frame<3, boxes=fresh?(dets.boxes||[]):[];
   g.lineWidth=3; g.font="bold 14px sans-serif";
-  for(const [lab,conf,x1,y1,x2,y2] of boxes){ g.strokeStyle=lab==="팔"?"#60a5fa":lab==="옷"?"#22c55e":"#f97316"; g.strokeRect(x1*c.width,y1*c.height,(x2-x1)*c.width,(y2-y1)*c.height);
-    g.fillStyle=g.strokeStyle; g.fillText(`${lab} ${(+conf).toFixed(2)}`,x1*c.width+4,y1*c.height+16); }
+  // dets.still: garment boxes live.py's Still holds back (a TV taken for a garment): grey, dashed, not "옷 보임"
+  const still=new Set(fresh?(dets.still||[]):[]), moving=boxes.filter((_,i)=>!still.has(i));
+  boxes.forEach(([lab,conf,x1,y1,x2,y2],i)=>{ const st=still.has(i);
+    g.strokeStyle=st?"#9ca3af":lab==="팔"?"#60a5fa":lab==="옷"?"#22c55e":"#f97316"; g.setLineDash(st?[6,5]:[]);
+    g.strokeRect(x1*c.width,y1*c.height,(x2-x1)*c.width,(y2-y1)*c.height); g.setLineDash([]);
+    g.fillStyle=g.strokeStyle; g.fillText(st?`가만히 있음 (무시) ${(+conf).toFixed(2)}`:`${lab} ${(+conf).toFixed(2)}`,x1*c.width+4,y1*c.height+16); });
   const door=[...s.events].reverse().find(e=>!e.type), recent=door && Date.now()-Date.parse(door.time)<15000;
   const b=$("doorbadge");
   // the door decides: open = judging (always), shut = stopped; what live.py is at goes after "판정 중"
@@ -195,7 +199,7 @@ function doorShow(){
   else if(doorState==="closed"){ b.textContent="판정 중지 (문 닫힘)"; b.className="badge"; }
   else if(!doorState){ b.textContent="연결 중"; b.className="badge"; }
   else if(!fresh){ b.textContent="판정 중 · live.py 응답 없음"; b.className="badge judge"; }
-  else { const more= s.judging?" · 옷 판정 계산 중": boxes.some(x=>x[0]==="옷")?" · 옷 보임":
+  else { const more= s.judging?" · 옷 판정 계산 중": moving.some(x=>x[0]==="옷")?" · 옷 보임":
       recent?` · 방금: ${door.action==="in"?"입고":"출고"} · ${door.result}${door.garment?" · "+door.garment:""}`:"";
     b.textContent="판정 중"+more; b.className="badge "+(s.judging?"judge":recent&&!more.includes("옷 보임")?"done":"see"); }
 }
@@ -226,6 +230,9 @@ async function tick(){
   $("log").innerHTML=[...s.events].reverse().map(e=>{
     if(e.type==="칸 전체") return `<div class="ev"><span class="t">${hm(e.time)}</span><span>내부 사진으로 8칸 판정: ${e.slots.map(x=>x.slot_id+"="+(SAY[x.state]??(x.state==="no_hook_detected"?"없음":x.state))).join(", ")}</span></div>`;
     if(e.type==="칸") return `<div class="ev"><span class="t">${hm(e.time)}</span><span>짝짓기: ${e.action==="in"?"입고":"출고"} → <b>${e.slot??"칸 모름"}번 칸</b> ${e.garment?("· "+e.garment):""} <small>${e.result??"문 카메라 판정 없음"}</small></span></div>`;
+    if(e.type==="정정") return `<div class="ev">${e.crop?`<img src="/file?path=${encodeURIComponent(e.crop)}">`:"<img>"}<div><span class="t">${hm(e.time)}</span>
+      <b>정정</b> ${e.was} → ${e.result==="등록"?`<b>${e.garment}</b> <small>p=${(+e.p).toFixed(2)} · ${e.action==="in"?"입고":"출고"}${e.slot?" · "+e.slot+"번 칸":""}</small>`:`<small>후보: ${(e.candidates||[]).join(", ")}</small>`}
+      <br><small>나중에 등록된 옷과 다시 비교</small></div></div>`;
     const r=e.result||""; return `<div class="ev">${e.crop?`<img src="/file?path=${encodeURIComponent(e.crop)}">`:"<img>"}<div><span class="t">${hm(e.time)}</span>
       <b>${e.action==="in"?"입고":e.action==="out"?"출고":e.action}</b> <span class="tag ${r.replace(/\s/g,"")}">${r}</span> ${e.garment??""} ${e.p!=null?`<small>p=${(+e.p).toFixed(2)}</small>`:""}
       ${e.candidates&&e.candidates.length?`<br><small>후보: ${e.candidates.join(", ")}</small>`:""}</div></div>`}).join("") || "<small>아직 판정이 없습니다. 문 카메라 앞에서 옷을 넣거나 꺼내 보세요.</small>";

@@ -46,6 +46,102 @@ def test_live():
     assert live.is_person((0, 0, .3, .6), f) and not live.is_person((.2, 0, .6, 1), f) and not live.is_person((0, 0, .9, 1), f)
 
 
+def test_still():
+    """a TV taken for a garment is held back after 3 s; a garment passing, or put back past the same place later, is not"""
+    from live import Still
+    st, tv = Still(), (0., 0., .3, .7)
+    seen = [st(i / 7, [(.9, (0., 0., .3 + .01 * (i % 3), .7))])[0] for i in range(7 * 10)]  # 10 s at 7 a second, jittering
+    assert not any(seen[:20]) and all(seen[22:])
+    assert st(10.1, [(.9, (.5, .3, .7, .8))]) == [False]  # a garment elsewhere at the same time
+    assert st(40, [(.9, tv)]) == [False]  # gone 30 s: forgotten, starts again
+    st = Still()  # 12-08 22:16: out past x .26 at 43.1 s, back in past x .23 at 47.2 s
+    assert st(43.1, [(.7, (.16, .3, .36, .7))]) == [False] and st(47.2, [(.9, (.13, .3, .33, .7))]) == [False]
+
+
+def test_refresh():
+    """the DB looked at again before a move is compared: a garment registered meanwhile counts, one deleted is gone; DB down
+    or off: the list as it was (a fake DB, no network)"""
+    import tempfile
+    from track import Track
+    keep = live.db.on, live.db.pull, live.registered, live.inside, live.match.twins
+    reg, pulls = {"a": [1]}, []
+    try:
+        live.db.on = lambda: True
+        live.db.pull = lambda taken=(): pulls.append(1) or len(reg)
+        live.registered = lambda cid=None, bg="rembg": dict(reg)
+        live.inside = lambda cid=None: {k: False for k in reg}  # the DB: every garment out of the closet
+        live.match.twins = lambda c: {k: {k} for k in c}
+        with tempfile.TemporaryDirectory() as d:
+            t = Track({"a": [1]}, d, None, 0)
+            assert live.refresh(t) == (set(), set()) and len(pulls) == 1 and t.inside0 == {}  # nothing new: Track as it was
+            reg["b"] = [2]  # registered on the tablet page
+            assert live.refresh(t) == ({"b"}, set()) and set(t.registered) == {"a", "b"} and t.inside0 == {"a": False, "b": False}
+            assert not t.items()["b"]["inside"]
+            del reg["a"]
+            assert live.refresh(t) == (set(), {"a"}) and set(t.registered) == {"b"}
+            def down(taken=()):
+                raise OSError("no network")
+            live.db.pull, reg["c"] = down, [3]
+            assert live.refresh(t) == (set(), set()) and set(t.registered) == {"b"}
+            live.db.on = lambda: False
+            assert live.refresh(t) == (set(), set())
+    finally:
+        live.db.on, live.db.pull, live.registered, live.inside, live.match.twins = keep
+
+
+def test_late():
+    """a garment carried in while the tablet page was still registering it: called U1, paired with slot 3; the DB has it a
+    minute later -> U1 becomes it, its in/out and slot go to the DB, "정정" in events.jsonl; a pairing that comes after the
+    settling goes to the garment too (fake DB, no network)"""
+    import json, tempfile
+    from pathlib import Path
+    from track import Track
+    b = np.eye(8, dtype=np.float32)
+    def decide(q, closet, same):
+        s = {k: float((q[0] @ v[0].T).max()) for k, v in closet.items()}
+        o = sorted(s, key=s.get)[::-1]
+        return (o[0], s[o[0]], o[:3]) if o else (None, 0., [])
+    keep = live.db.on, live.db.pull, live.db.push, live.db.place, live.db.ids, live.registered, live.inside, live.match.twins, live.EVENTS
+    reg, wrote = {"shirt": [b[0][None]]}, []
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            live.EVENTS = Path(d) / "events.jsonl"
+            live.db.on = lambda: True
+            live.db.pull = lambda taken=(): len(reg)
+            live.db.push = lambda e: wrote.append(("push", e["item"], e["action"])) or ["is_available"]
+            live.db.place = lambda item, slot: wrote.append(("place", item, slot)) or ["storage_location"]
+            live.db.ids = lambda: {k: "id-" + k for k in reg}
+            live.registered = lambda cid=None, bg="rembg": dict(reg)
+            live.inside = lambda cid=None: {k: False for k in reg}
+            live.match.twins = lambda c: {k: {k} for k in c}
+            t = Track(dict(reg), d, decide, .1)
+            e = t.move("in", [(.95 * b[2] + .312 * b[7])[None]], live.time.time() - 60, live.time.time() - 59, crop="track/x.jpg")
+            assert e["item"] == "U1"
+            live.paired(d, t.real)([({**e, "item": "U1"}, {"slot": 3, "t": e["end"], "state": "with_clothes"})], [])
+            assert wrote == [("place", "U1", 3)]  # the fake DB takes anything; the real one has no U1 and writes nothing
+            wrote.clear()
+            assert live.refresh(t) == (set(), set()) and wrote == []
+            reg["vest"] = [b[2][None]]  # registered on the tablet page
+            assert live.refresh(t) == ({"vest"}, set())
+            assert t.real("U1") == "vest" and t.items()["vest"]["inside"] and "U1" not in t.items()
+            assert wrote == [("push", "vest", "in"), ("place", "vest", 3)], wrote
+            fix = [json.loads(l) for l in live.EVENTS.read_text(encoding="utf-8").splitlines() if '"정정"' in l]
+            assert len(fix) == 1 and (fix[0]["was"], fix[0]["garment"], fix[0]["slot"], fix[0]["db_id"]) == ("U1", "vest", 3, "id-vest")
+            wrote.clear()
+            e2 = t.move("in", [b[4][None]], live.time.time() - 30, live.time.time() - 29, crop="track/y.jpg")  # U2, paired only after it is settled
+            reg["hat"] = [b[4][None]]
+            live.refresh(t)
+            live.paired(d, t.real)([(e2, {"slot": 5, "t": e2["end"], "state": "with_clothes"})], [])
+            assert ("place", "hat", 5) in wrote and ("place", "U2", 5) not in wrote, wrote
+            assert live.slot_of(d, "hat") == 5 and live.slot_of(d, "nobody") is None
+    finally:
+        (live.db.on, live.db.pull, live.db.push, live.db.place, live.db.ids, live.registered, live.inside, live.match.twins,
+         live.EVENTS) = keep
+
+
 if __name__ == "__main__":
     test_live()
+    test_still()
+    test_refresh()
+    test_late()
     print("ok")

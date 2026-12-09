@@ -23,6 +23,7 @@ import argparse
 import json
 import re
 import secrets
+import os
 import socket
 import struct
 import sys
@@ -45,6 +46,7 @@ PAGES = ("/stream", "/incam", "/incam/snap", "/incam/now", "/incam/look")
 LONG = 960  # long side sent, as pi_cam.py: >= every size the judge looks at
 BLACK = cv2.imencode(".jpg", np.zeros((540, LONG, 3), np.uint8))[1].tobytes()  # sent once a second while quiet
 OPEN_SAY = 600  # s: "the door has been open N min" this often
+LOST = 5.  # s without a frame: the camera is gone (17:07 12-09 both were unplugged and came back as other numbers)
 WS_FPS = 15  # door frames a second to a watching person (live.py takes the full /stream): half the Wi-Fi
 
 
@@ -101,15 +103,20 @@ class Grab(threading.Thread):
         self.start()
 
     def run(self):
-        state, black_at, said = None, 0, 0
+        state, black_at, said, lost = None, 0, 0, None
         while True:
             t = time.time()
             # the camera keeps running while the door is shut (no warm-up lost when it opens), only not decoded
             shut = self.gate.shut(t)
             ok, f = (self.cap.grab(), None) if shut else self.cap.read()
             if not ok:
+                lost = lost or t
+                if t - lost >= LOST:  # unplugged: it comes back under another /dev/video number, which run_here.sh looks up again
+                    print(f"{time.strftime('%H:%M:%S')} 카메라를 {LOST:.0f}초째 읽지 못함: 끝냄(run_here.sh가 다시 켬)", flush=True)
+                    os._exit(3)
                 time.sleep(.5)
                 continue
+            lost = None
             now = "closed" if shut else self.gate(t, small(f)) if self.gate.still else "send"
             if now != state:
                 print(f"{time.strftime('%H:%M:%S', time.localtime(t))}.{int(t % 1 * 1000):03d} " + {"closed": "문 닫힘: 보내기 멈춤",

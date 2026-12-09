@@ -31,10 +31,17 @@ class Track:
     def moves(self):
         """the door events in time order, with later corrections applied"""
         fixed = {e["resolve"]: e["as"] for e in self.log if "resolve" in e}
+        maybe = {}  # garments registered later that this unsure one may be (recheck)
+        for e in self.log:
+            if "maybe" in e:
+                maybe.setdefault(e["maybe"], []).extend(k for k in e["add"] if k not in maybe.get(e["maybe"], []))
         out = []
         for e in self.log:
-            if "resolve" in e:
+            if "resolve" in e or "maybe" in e:
                 continue
+            if e["item"] in maybe and e["item"] not in fixed:
+                c = list(dict.fromkeys([*e["candidates"], *maybe[e["item"]]]))
+                e = {**e, "candidates": c, "kind": UNSURE if c and e["kind"] == NEW else e["kind"]}
             if e["item"] in fixed:  # Un turned out to be a registered garment, or certainly a new one
                 as_ = fixed[e["item"]]
                 e = {**e, "item": e["item"] if as_ == NEW else as_, "kind": NEW if as_ == NEW else REGISTERED, "candidates": []}
@@ -113,6 +120,48 @@ class Track:
         return self._add({"item": item, "kind": kind, "action": action, "start": start, "end": end, "from": stamp(start), "to": stamp(end),
                           "p": round(float(p), 3), "candidates": cands, "odd": odd, "twin": twin, "new": not sure or twin is not None, "frames": name, "crop": crop, "compare": compare})
 
+    def real(self, item):
+        """the registered key an unsure item turned out to be, else the item itself"""
+        as_ = next((e["as"] for e in self.log[::-1] if e.get("resolve") == item), None)
+        return as_ if as_ and as_ != NEW else item
+
+    def recheck(self, keys, since):
+        """garments just registered (keys of self.registered) against the unregistered / unsure ones that passed the door since
+        `since` (12-09: a garment carried in while the tablet page was still registering it became U). How each first looked
+        at the door is compared with the new photos only (decide pads the rest with unrelated garments, as for a small closet).
+        Sure: resolve(item, key, by="db"), the most alike one per key; one per key so a garment never becomes two. Between:
+        the key joins its candidates. A U the user settled is left alone.
+        -> ([(item, key, p)] settled, [(item, [keys])] that may be one of them)"""
+        keys = [k for k in keys if k in self.registered]
+        settled = {e["resolve"] for e in self.log if "resolve" in e}
+        first, last = {}, {}
+        for e in self.moves():  # one already settled as a registered garment comes back under that key
+            if e["kind"] in (NEW, UNSURE) and not e["twin"] and e["item"] not in settled and e["item"] not in self.registered:
+                first.setdefault(e["item"], e)
+                last[e["item"]] = e
+        best, maybe = {}, []
+        for item, e in first.items() if keys else ():
+            if last[item]["end"] < since or not (self.out / e["frames"]).exists():
+                continue
+            with np.load(self.out / e["frames"]) as z:
+                q = [z[n] for n in z.files]
+            key, p, alike = self.decide(q, {k: self.registered[k] for k in keys}, {})
+            alike = [k for k in alike if k in keys]
+            if key is not None and p >= .5 + self.margin:
+                best.setdefault(key, []).append((float(p), item))
+            elif key is not None and p > .5 - self.margin:
+                maybe.append((item, alike[:3] or [key]))
+        sure = []
+        for key, found in best.items():
+            found.sort(reverse=True)
+            p, item = found[0]
+            self.resolve(item, key, by="db")
+            sure.append((item, key, round(p, 3)))
+            maybe += [(i, [key]) for _, i in found[1:]]
+        for item, ks in maybe:
+            self._add({"maybe": item, "add": ks, "time": time.time(), "by": "db"})
+        return sure, maybe
+
     def resolve(self, item, as_, by="user"):
         """the user (or the inside camera: by) says what an unsure item is: a registered key, or NEW"""
         assert as_ == NEW or as_ in self.registered, as_
@@ -170,4 +219,26 @@ if __name__ == "__main__":
         assert not t.items()["shirt"]["inside"] and t.items()["coat"]["inside"]
         e = t.move("in", like(shirt, .95), 1, 2)                   # put in: the shirt itself, not a second one
         assert (e["item"], e["kind"], e["twin"]) == ("shirt", REGISTERED, None) and t.items()["shirt"]["inside"], e
+        t = new(dict(reg), Path(d) / "late")                       # carried in while the tablet page was still registering it
+        assert t.move("in", like(scarf, .95), 100, 101)["item"] == "U1"
+        assert t.move("in", like(base[4], .95), 110, 111)["item"] == "U2"  # another garment, never registered
+        t.move("in", like(base[5], .5), 115, 116)                  # U3: a bit like the scarf
+        t.move("in", like(base[6], .95), 10, 11)                   # U4: long before, left alone
+        t.registered["scarf"] = [scarf[None]]                      # the DB has it now
+        sure, maybe = t.recheck(["scarf"], since=50)
+        assert sure == [("U1", "scarf", .95)] and maybe == [], (sure, maybe)
+        s = t.items()
+        assert "U1" not in s and s["scarf"]["kind"] == REGISTERED and s["scarf"]["inside"] and s["U2"]["kind"] == NEW
+        assert t.real("U1") == "scarf" and t.real("U2") == "U2"
+        assert t.recheck(["scarf"], since=50) == ([], [])          # done once
+        t.registered["hat"] = [base[5][None]]                     # p .5: may be
+        sure, maybe = t.recheck(["hat"], since=50)
+        assert sure == [] and maybe == [("U3", ["hat"])], (sure, maybe)
+        u3 = new(t.registered, Path(d) / "late").items()["U3"]     # from the file again
+        assert u3["kind"] == UNSURE and "U3" in new(t.registered, Path(d) / "late").items()["hat"]["maybe"], u3
+        t = new(dict(reg), Path(d) / "late2")                      # the same garment seen as two Us: one key, one garment
+        t.move("in", like(scarf, .97), 1, 2), t.move("in", like(scarf, .9), 5, 6)
+        t.resolve("U2", NEW)                                       # the user said U2 is new: left alone
+        t.registered["scarf"] = [scarf[None]]
+        assert t.recheck(["scarf"], 0) == ([("U1", "scarf", .97)], []) and t.items()["U2"]["kind"] == NEW
     print("ok")
