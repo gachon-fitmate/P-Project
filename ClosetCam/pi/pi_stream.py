@@ -18,7 +18,8 @@ looked at (~2 a second while the door is open: slots, hook boxes, each slot's st
 ws://<pi>:8091/live?key=... (--ws-port): all of that for a person watching, pushed as it comes over one connection (a
 viewer that dials again when Wi-Fi drops, instead of an MJPEG <img> that just stops): binary b"D"+JPEG (the door, at most
 WS_FPS a second), b"I"+float64 when taken+JPEG (the inside camera), text the inside models' last look (JSON), and text
-{"door": "open"/"closed"} at the start and on every change (the switch, as this file goes by it)."""
+{"door": "open"/"closed"} at the start and on every change (the switch, as this file goes by it).
+&only=door: those door lines alone (ClosetLight/: the phone on the closet ceiling that lights it while the door is open)."""
 import argparse
 import json
 import re
@@ -234,8 +235,10 @@ def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
             return was, None
 
     async def viewer(ws):
-        if not secrets.compare_digest(parse_qs(urlparse(ws.request.path).query).get("key", [""])[0], key):
+        q = parse_qs(urlparse(ws.request.path).query)
+        if not secrets.compare_digest(q.get("key", [""])[0], key):
             return await ws.close(1008, "key")
+        only_door = q.get("only") == ["door"]  # ClosetLight app: the door alone, no pictures over its Wi-Fi
         who = ws.remote_address[0]
         print(f"{time.strftime('%H:%M:%S')} 실시간 보기 시작(ws): {who}", flush=True)
         n, sent, im, lm, door = None, 0., None, None, None
@@ -244,6 +247,9 @@ def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
                 if grab.state and (d := "closed" if grab.state == "closed" else "open") != door:
                     door = d
                     await ws.send(json.dumps({"door": d}))
+                if only_door:
+                    await asyncio.sleep(.02)
+                    continue
                 if grab.n != n and grab.jpg is not None and time.monotonic() - sent >= 1 / fps:
                     n, sent = grab.n, time.monotonic()
                     await ws.send(b"D" + grab.jpg)

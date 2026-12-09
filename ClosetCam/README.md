@@ -40,6 +40,9 @@ python3 pi_cam.py <서버 IP> <key>     # 옷장이 왼쪽이면 --side left, �
 - 서버(`camweb.py`): `POST /api/led` (form: `key`, `slot` 1~8, `secs`(기본 10, 0이면 끌 때까지), `color` RRGGBB, `on=0`이면 끔, `all_off=1`이면 전부 끔) → `{"ok": true, "reply": "OK L3 ON"}`(ESP의 실제 답). 파이가 안 붙어 있으면 503, 5초 안에 답이 없으면 504
 - `test_led.py`가 가짜 파이·가짜 LED로 셋 다 시험합니다(2026-12-03 실제 파이·ESP로 `/api/led` → `OK L3 ON` 확인, LED 배선 전).
 
+### 옷장 천장 조명: 안 쓰는 안드로이드 폰 후레쉬
+문이 열려 있는 동안 천장에 붙인 폰의 후레쉬가 켜집니다. 안드로이드 앱은 저장소 최상위 [`ClosetLight/`](../ClosetLight/README.md). 앱은 파이의 `ws://<파이>:8091/live?key=<key>&only=door`(문 열림/닫힘만, 영상 없음, `test_pi_stream.py`가 시험)에 붙습니다.
+
 ### 다른 PC로 그대로 옮기기
 GitHub에는 코드와 공개 자료로 학습한 모델만 있습니다. 사용자 영상으로 학습한 26(8차), 등록 옷 사진, 녹화, 확인한 학습 장면은 올리지 않으니 USB로 옮깁니다.
 1. 지금 PC의 작업 폴더에서 `pack_local.bat` → `fitmate_local.tar`(models·registered·db_cache·doorcam_web·collect·yolo\raw\data·camweb_key.txt 중 있는 것)
