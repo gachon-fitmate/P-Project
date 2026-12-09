@@ -48,6 +48,21 @@ def _shift(box, dx, dy):
     return x1 + dx, y1 + dy, x2 + dx, y2 + dy
 
 
+def search_area(img, guide=config.GUIDE_BOX, guide_portrait=config.GUIDE_BOX_PORTRAIT):
+    """탐지에 쓸 영역을 정한다. (영역 이미지, 영역 기준 안내선, 영역의 왼쪽 위 좌표, 프레임 기준 안내선)
+
+    안내선이 있으면 그 주변만 잘라 탐지한다. 뒤쪽 물건이 후보에서 빠지고, 옷이 입력에서
+    차지하는 비율이 커져 탐지도 안정된다. 세로로 긴 프레임에는 guide_portrait 를 쓴다.
+    저장해 둔 원본 프레임을 등록할 때와 같은 방법으로 다시 처리할 때도 이 함수를 쓴다.
+    """
+    if guide is None:
+        return img, None, (0, 0), None
+    portrait = img.height > img.width and guide_portrait
+    guide_px = _to_pixels(guide_portrait if portrait else guide, img.size)
+    region = _expand(guide_px, img.size, config.GUIDE_SEARCH_PAD)
+    return img.crop(region), _shift(guide_px, -region[0], -region[1]), region[:2], guide_px
+
+
 @dataclass
 class StepState:
     status: str                  # idle | waiting | holding | captured | wrong_view | done
@@ -122,17 +137,9 @@ class RegistrationSession:
         self._resume_at = self._clock() + config.START_DELAY
 
     def _search_area(self, img):
-        """탐지에 쓸 영역을 정한다. (영역 이미지, 영역 기준 안내선, 영역의 왼쪽 위 좌표)
-
-        안내선이 있으면 그 주변만 잘라 탐지한다. 뒤쪽 물건이 후보에서 빠지고, 옷이 입력에서
-        차지하는 비율이 커져 탐지도 안정된다.
-        """
-        if self.guide is None:
-            return img, None, (0, 0)
-        portrait = img.height > img.width and self.guide_portrait
-        self._guide_px = _to_pixels(self.guide_portrait if portrait else self.guide, img.size)
-        region = _expand(self._guide_px, img.size, config.GUIDE_SEARCH_PAD)
-        return img.crop(region), _shift(self._guide_px, -region[0], -region[1]), region[:2]
+        """탐지에 쓸 영역을 정하고, 화면에 그릴 안내선 좌표를 기억해 둔다."""
+        area, guide, origin, self._guide_px = search_area(img, self.guide, self.guide_portrait)
+        return area, guide, origin
 
     def _watch_movement(self, det, ready, now):
         """직전 저장 뒤로 옷이 움직였는지 본다.
@@ -218,18 +225,15 @@ class RegistrationSession:
     def save_latest(self, raw_dir=None, crop_dir=None):
         """방금 저장된 한 장을 파일로 남긴다.
 
-        원본 프레임은 <raw_dir>/<방향>/ 아래에 둔다. 학습 데이터 폴더 구조와 같아서
-        옷마다 폴더를 바꿔 가며 찍으면 그대로 학습에 쓸 수 있다.
+        원본 프레임은 <raw_dir>/<방향>/, 크롭은 <crop_dir>/<방향>/ 아래에 같은 파일 이름으로 둔다.
+        학습 데이터 폴더 구조와 같아서 옷마다 폴더를 바꿔 가며 찍으면 그대로 학습에 쓸 수 있다.
         """
         result, stamp = self.results[self._latest], time.strftime("%Y%m%d_%H%M%S")
-        if raw_dir:
-            out = Path(raw_dir) / result.view
-            out.mkdir(parents=True, exist_ok=True)
-            self.frames[self._latest].save(out / f"{stamp}.jpg", quality=95)
-        if crop_dir:
-            out = Path(crop_dir)
-            out.mkdir(parents=True, exist_ok=True)
-            result.image.save(out / f"{stamp}_{result.view}.jpg", quality=95)
+        for folder, image in ((raw_dir, self.frames[self._latest]), (crop_dir, result.image)):
+            if folder:
+                out = Path(folder) / result.view
+                out.mkdir(parents=True, exist_ok=True)
+                image.save(out / f"{stamp}.jpg", quality=95)
 
     def apply_views(self, seen):
         """사진에서 읽어 낸 방향으로 결과를 바로잡는다. 두 장을 다 찍은 뒤에 부른다.
