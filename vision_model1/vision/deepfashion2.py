@@ -169,7 +169,7 @@ def main():
     p.add_argument("--out", default=str(config.PUBLIC_DIR))
     p.add_argument("--per-class", type=int, default=3300, help="종류별 최대 장수")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--zip", action="store_true", help="Colab에 올릴 압축 파일도 함께 만든다")
+    p.add_argument("--zip", action="store_true", help="다른 PC로 옮길 압축 파일도 함께 만든다")
     args = p.parse_args()
     export(args.src, args.out, args.per_class, args.seed, args.zip)
 
