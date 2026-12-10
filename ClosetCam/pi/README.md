@@ -102,6 +102,22 @@ ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && cp tools/pi_stream.py tools/
 
 `restart_here.sh`는 돌고 있던 `run_here.sh`와 두 프로그램을 끄고 다시 켭니다(ssh를 끊어도 계속 돎). PC의 `closet_view.py`가 칸 박스를 저장한 뒤에도 이걸 부릅니다.
 
+### 학교 와이파이 등록 (`add_school_wifi.sh`)
+
+`GC_free_WiFi`(학교 계정 로그인, EAP-TTLS/PAP)를 파이에 등록합니다. 아이디·비밀번호는 실행할 때 직접 입력하고, 파이의 관리자만 읽는 파일에 저장됩니다. 원하면 1분쯤 붙어 본 뒤 원래 와이파이로 돌아오고 결과를 `logs/wifi_test.log`에 남깁니다.
+
+```powershell
+scp pidd_school_wifi.sh fitmate-admin@<파이 IP>:fitmate/tools/
+```
+
+```powershell
+ssh -t fitmate-admin@<파이 IP> "sudo bash fitmate/tools/add_school_wifi.sh"
+```
+
+- 서버 인증서를 확인하지 않고 로그인합니다(학교 인증서를 구하지 못함). 같은 이름의 가짜 공유기가 있으면 학교 비밀번호가 넘어갈 수 있습니다
+- 핫스팟과 둘 다 잡히면 핫스팟에 먼저 붙습니다. 붙어 있는 동안에는 스스로 옮기지 않습니다
+- 12-10 확인: 학교 와이파이에서도 PC·폰이 파이에 접속됩니다(SSH, 8090, 8091). `fitmate-pi.local`은 안 되어 파이 IP를 써야 합니다
+
 ### 파이가 내보내는 것 (`pi_stream.py`)
 
 | 주소 | 내용 |

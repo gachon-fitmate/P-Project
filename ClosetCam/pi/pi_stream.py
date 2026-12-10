@@ -19,7 +19,8 @@ ws://<pi>:8091/live?key=... (--ws-port): all of that for a person watching, push
 viewer that dials again when Wi-Fi drops, instead of an MJPEG <img> that just stops): binary b"D"+JPEG (the door, at most
 WS_FPS a second), b"I"+float64 when taken+JPEG (the inside camera), text the inside models' last look (JSON), and text
 {"door": "open"/"closed"} at the start and on every change (the switch, as this file goes by it).
-&only=door: those door lines alone (ClosetLight/: the phone on the closet ceiling that lights it while the door is open)."""
+&only=door: those door lines alone (ClosetLight/: the phone on the closet ceiling that lights it while the door is open),
+"closed" as soon as the switch settles (~0.2 s), not after the --tail the pictures go on for."""
 import argparse
 import json
 import re
@@ -234,6 +235,10 @@ def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
         except OSError:
             return was, None
 
+    def switch():
+        """the door switch itself (Door.closed: debounced, no tail), None without one or before its first reading"""
+        return getattr(getattr(getattr(grab, "gate", None), "door", None), "closed", None)
+
     async def viewer(ws):
         q = parse_qs(urlparse(ws.request.path).query)
         if not secrets.compare_digest(q.get("key", [""])[0], key):
@@ -244,7 +249,10 @@ def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
         n, sent, im, lm, door = None, 0., None, None, None
         try:
             while True:
-                if grab.state and (d := "closed" if grab.state == "closed" else "open") != door:
+                d = grab.state and ("closed" if grab.state == "closed" else "open")
+                if only_door and switch() is not None:  # the light: as soon as the switch settles, not --tail s later
+                    d = "closed" if switch() else "open"
+                if d and d != door:
                     door = d
                     await ws.send(json.dumps({"door": d}))
                 if only_door:

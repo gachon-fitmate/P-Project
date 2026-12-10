@@ -72,7 +72,50 @@ def test_only_door():
     asyncio.run(main())
 
 
+def test_light_off_at_once():
+    """the light app hears "closed" when the switch settles; a person watching only when the pictures stop (tail)"""
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    shut = {"v": False}
+    door = pi_stream.Door(lambda: shut["v"], debounce=.2, tail=1.)
+    grab = SimpleNamespace(state=None, n=0, jpg=None, gate=pi_stream.Gate(door))
+
+    async def main():
+        from websockets.asyncio.client import connect
+
+        async def camera():  # what Grab.run does with the gate, 30 times a second
+            while True:
+                grab.state = "closed" if grab.gate.shut(time.time()) else "send"
+                await asyncio.sleep(1 / 30)
+        cam = asyncio.create_task(camera())
+        url = f"ws://127.0.0.1:{port}/live?key=k"
+        async with connect(url + "&only=door") as light, connect(url) as person:
+            for ws in (light, person):
+                assert await asyncio.wait_for(ws.recv(), 2) == '{"door": "open"}'
+
+            async def till(ws, want):
+                t = time.monotonic()
+                assert await asyncio.wait_for(ws.recv(), 3) == want
+                return time.monotonic() - t
+            shut["v"] = True
+            a, b = await asyncio.gather(till(light, '{"door": "closed"}'), till(person, '{"door": "closed"}'))
+            assert a < .6 and b > 1, (a, b)
+            shut["v"] = False
+            a, b = await asyncio.gather(till(light, '{"door": "open"}'), till(person, '{"door": "open"}'))
+            assert a < .6 and b < .6, (a, b)
+            shut["v"] = True  # shut and opened again within the tail: the light goes off and on, the pictures never stopped
+            assert await asyncio.wait_for(light.recv(), 2) == '{"door": "closed"}'
+            shut["v"] = False
+            assert await asyncio.wait_for(light.recv(), 2) == '{"door": "open"}'
+        cam.cancel()
+    pi_stream.push(grab, "k", port, now=Path(tempfile.mkdtemp()) / "now.jpg")
+    time.sleep(.5)
+    asyncio.run(main())
+
+
 if __name__ == "__main__":
     test_gate()
     test_only_door()
+    test_light_off_at_once()
     print("ok")
