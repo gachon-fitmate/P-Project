@@ -16,6 +16,8 @@ export const demoMove=move=>hub('demo',move);
 export const sayKnown=(garment,id)=>hub('known',{garment,id}).then(()=>true,()=>false);
 /** 보관함의 옷과 닮은 등록된 옷, 가장 닮은 것부터 */
 export const alikeOf=(item,clothes)=>(item?.alike||[]).map(id=>clothes.find(known=>known.id===id)).filter(Boolean);
+/** 옷장 문이 열렸는지('open'·'closed'). 파이가 연결돼 있지 않으면 null */
+export const fetchDoor=()=>hub('door').then(data=>data.door??null,()=>null);
 /** 지금부터 등록하는 옷이 보관함의 어느 옷인지(없으면 null) 알린다 */
 export const startRegistering=garment=>hub('registering',{garment}).catch(()=>{});
 
