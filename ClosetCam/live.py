@@ -242,15 +242,33 @@ def refresh(t, cid=None, bg="rembg"):
     except Exception as x:  # the cache stays as it was
         print("DB 다시 받기 실패, 지금 목록으로 판정:", type(x).__name__, str(x)[:120], flush=True)
         return set(), set()
-    now = registered(cid, bg)
-    added, gone = now.keys() - t.registered.keys(), t.registered.keys() - now.keys()
+    now, known = registered(cid, bg), set(t.registered)
+    added, gone = now.keys() - known, t.registered.keys() - now.keys()
     t.registered = now  # a photo changed in the DB: its embeddings too
     if added or gone:
         t.same0, t.inside0 = match.twins(now), inside(cid)
         print(f"DB 옷 바뀜: 새로 {', '.join(sorted(added)) or '-'} / 빠짐 {', '.join(sorted(gone)) or '-'} (지금 {len(now)}벌)", flush=True)
-    if added:
+    told = claimed(t)
+    if told:
+        late(t, told, [])
+    if added := added - {k for _, k, _ in told}:
         late(t, *t.recheck(added, time.time() - RECHECK))
-    return added, gone
+    return now.keys() - known, gone
+
+
+def claimed(t):
+    """in the site's list the user said which registered garment an unregistered one is, or registered it, maybe days after it
+    was carried in (recheck only looks back RECHECK, and only at new garments): <out>/claims.jsonl {"garment": "U1", "db_id"}, written by the site (ClosetVoice/hub.py) -> that U is that garment,
+    settled once. A garment not pulled yet waits for the next time. -> [(item, key, 1.)] for late()"""
+    f, key, told = t.out / "claims.jsonl", {i: k for k, i in db.ids().items()}, []
+    open_ = {e["item"] for e in t.log if e.get("new")} - {e["resolve"] for e in t.log if "resolve" in e}
+    for l in f.read_text(encoding="utf-8").splitlines() if f.exists() else []:
+        v = json.loads(l)
+        if v["garment"] in open_ and key.get(v["db_id"]) in t.registered:
+            t.resolve(v["garment"], key[v["db_id"]])
+            open_.discard(v["garment"])
+            told.append((v["garment"], key[v["db_id"]], 1.))
+    return told
 
 
 RECHECK = 30 * 60  # s: unregistered moves this recent are compared again with a garment that has just appeared in the DB
