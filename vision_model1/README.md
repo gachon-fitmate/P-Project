@@ -1,20 +1,20 @@
 # 비전 모델 1 · 의류 등록 전처리
 
 새 옷을 등록할 때 카메라 영상을 LLM에 넘기기 전에 거치는 전처리 단계다.
-영상에서 등록할 옷만 찾아 잘라내고, 안내한 방향대로 찍혔는지 확인한 뒤 옷의 종류를 분류한다.
+영상에서 등록할 옷만 찾아 잘라내고, 옷의 종류와 속성을 정해 팀 DB에 등록한다.
 
 ## 처리 흐름
 
-<img width="480" alt="처리 흐름" src="https://github.com/user-attachments/assets/5545020b-8085-4520-a5bf-0e66c0eda099" />
+<img width="480" alt="처리 흐름" src="docs/pipeline.png" />
 
 | 단계 | 하는 일 | 모델 |
 |---|---|---|
 | 탐지 | 옷을 찾고, 등록에 쓸 만하게 찍혔는지 판정 | YOLOE (사전학습) |
 | 크롭 | 박스 영역만 자르고 옷이 아닌 픽셀을 흰색으로 덮음. 함께 잘린 얼굴은 지움 | 탐지 모델의 마스크, YuNet (사전학습) |
-| 방향 확인 | 안내한 방향과 다른 면을 보여준 경우를 걸러냄 | ResNet18 (직접 학습) |
-| 종류 분류 | 상의 / 하의 / 외투 | ResNet18 (직접 학습) |
-| 속성 추출 | 종류, 세부 종류, 색, 무늬, 길이 등을 정해진 값 목록에서 선택 | OpenAI API 또는 소형 LLM |
-| DB 등록 | 앞면 크롭 이미지와 종류를 팀 DB에 저장 | Supabase |
+| 종류 분류 | 상의 / 하의 / 외투 | ResNet18 (직접 학습) 또는 LLM |
+| 방향 확인 | 두 장을 찍은 뒤 사진이 실제로 앞면과 뒷면인지 확인. 바뀌어 찍혔으면 바로잡고, 같은 면이면 다시 찍게 함 | 속성을 추출하는 LLM |
+| 속성 추출 | 세부 종류, 색, 무늬, 소매, 길이를 정해진 값 목록에서 선택 | OpenAI API 또는 소형 LLM |
+| DB 등록 | 앞면 크롭 이미지와 종류, 추출한 속성을 팀 DB에 저장 | Supabase |
 
 ## 폴더 구조
 
@@ -32,11 +32,12 @@ vision_model1/
 │   ├── session.py      등록 진행 (방향별 촬영 순서 관리)
 │   ├── llm.py          LLM 속성 추출
 │   └── db.py           팀 DB 등록
-├── weights/            학습한 분류 모델, 얼굴 탐지 모델
+├── weights/            학습한 분류 모델(category.pt, category_public.pt), 얼굴 탐지 모델
 ├── demo_webcam.py      웹캠으로 등록 흐름 실행
 ├── server.py           태블릿 등록 화면용 웹 서버
+├── compare.py          종류를 정하는 방법 비교
 ├── web/index.html      태블릿 등록 화면
-├── train_colab.ipynb   Colab 학습 노트북
+├── docs/pipeline.png   처리 흐름 그림
 └── requirements.txt
 ```
 
@@ -73,14 +74,15 @@ python demo_webcam.py
 |---|---|
 | `--source 1` | 다른 카메라 번호, 또는 영상 파일 경로 |
 | `--save-raw data/raw/01_top` | 저장된 원본을 `<폴더>/<방향>/` 에 남김 (학습 데이터 수집용) |
-| `--save-crop out/` | 크롭된 이미지를 남김 |
+| `--save-crop out/` | 크롭된 이미지를 `<폴더>/<방향>/` 에 남김 |
+| `--collect top` | 학습 데이터 수집 (`demo_webcam.py` 전용). 옷마다 `data/raw`, `data/crops` 아래에 `<번호>_<종류>` 폴더를 새로 만들어 원본과 크롭을 남김 |
 | `--llm` | 촬영이 끝나면 LLM으로 속성을 추출해 출력 (`OPENAI_API_KEY` 필요) |
 | `--llm-backend ollama` | 속성 추출을 OpenAI API 대신 이 PC의 소형 모델로 (Ollama 실행 필요) |
 | `--category resnet` | 종류(상의/하의/외투)를 정하는 쪽. `resnet`, `gemma`, `gpt` 중 하나. 속성 추출은 그대로 |
 | `--db` | 촬영이 끝나면 팀 DB에 등록 (아래 [DB 등록](#db-등록) 참고) |
 | `--no-guide` | 안내선 없이 화면 전체에서 옷을 찾음 |
 
-스페이스 등록 시작(끝난 뒤에는 다음 옷), `r` 처음으로, `q` 종료. 분류 가중치가 없으면 방향 확인과 종류 분류는 건너뛴다.
+스페이스 등록 시작(끝난 뒤에는 다음 옷), `r` 처음으로, `q` 종료. 분류 가중치(`weights/category.pt`)가 없으면 분류 모델의 종류 분류는 건너뛴다.
 안내선의 위치와 통과 기준은 `vision/config.py` 의 "등록 진행" 항목에서 조정한다.
 
 ### 태블릿 화면
@@ -109,7 +111,13 @@ python -m vision.pipeline run front.jpg back.jpg --save out/
 ## 학습
 
 종류 분류는 두 단계로 학습한다. 공개 데이터로 옷의 종류를 폭넓게 익힌 뒤, 실제 카메라로 찍은 사진으로 이어서 학습한다.
-방향 확인은 촬영 사진으로만 학습한다.
+
+| 파일 | 내용 |
+|---|---|
+| `weights/category_public.pt` | 1단계. 공개 데이터로만 학습한 모델. 2단계의 시작점이고 비교에도 쓴다 |
+| `weights/category.pt` | 2단계. 촬영 사진으로 이어서 학습한 모델. 등록할 때 쓴다 |
+
+학습 결과는 `--out` 으로 다른 폴더에 받아 확인한 뒤 `weights/` 로 옮긴다. `--out` 을 주지 않으면 `weights/category.pt` 를 바로 덮어쓴다.
 
 ### 1. 공개 데이터 (DeepFashion2)
 
@@ -117,8 +125,10 @@ python -m vision.pipeline run front.jpg back.jpg --save out/
 
 ```bash
 python -m vision.deepfashion2 --src <압축을 푼 폴더> --zip      # → data/public/, data/public.zip
-python -m vision.train --task category --extra data/public     # → weights/category.pt
+python -m vision.train --task category --extra data/public --out out/weights   # → out/weights/category.pt
 ```
+
+만들어진 파일을 `weights/category_public.pt` 로 둔다.
 
 라벨의 윤곽선대로 옷을 하나씩 잘라 종류별 폴더에 저장한다. 크롭 단계가 내보내는 이미지와 같은 형태다.
 13개 종류는 아래와 같이 묶었고, 많이 가려졌거나 일부만 확대된 옷은 제외했다.
@@ -129,8 +139,6 @@ python -m vision.train --task category --extra data/public     # → weights/cat
 | 하의 | shorts, trousers, skirt |
 | 외투 | short sleeve outwear, long sleeve outwear |
 | 제외 | vest, sling, 원피스 4종 |
-
-DeepFashion2의 방향 라벨은 정면과 '옆 또는 뒤'로만 나뉘어 있어 방향 확인 학습에는 쓰지 않았다.
 
 ### 2. 촬영 사진
 
@@ -146,15 +154,30 @@ data/raw/
     └── back/
 ```
 
+폰으로 찍은 사진은 종류 폴더(`top`, `bottom`, `outer`)에 옷마다 앞면, 뒷면 순서로 넣어 두고 한 번에 가져온다.
+옷마다 번호를 새로 붙여 `data/raw` 에 원본을, `data/crops` 에 크롭을 만든다. 옷을 찾지 못한 사진은 원본만 남고,
+결과는 `out/add/` 에 한 장으로 모아 준다.
+
 ```bash
-python -m vision.pipeline crop                                                # data/raw → data/crops (탐지·크롭)
-python -m vision.train --task category --init weights/category.pt --lr 1e-4   # 1단계 가중치에서 이어서 학습
-python -m vision.train --task view                                            # 방향 확인 → weights/view.pt
+python -m vision.pipeline add 사진폴더      # 사진폴더/top, bottom, outer → data/raw + data/crops
+```
+
+크롭이 `data/crops` 에 준비되면 1단계 가중치에서 이어서 학습한다.
+
+```bash
+python -m vision.train --task category --init weights/category_public.pt --lr 1e-4 --out out/weights
+```
+
+`--init` 에는 늘 1단계 가중치(`category_public.pt`)를 준다. `category.pt` 는 이미 이어서 학습한 모델이라, 여기서 다시 시작하면 같은 사진으로 두 번 학습하게 된다.
+
+`--save-raw` 로 원본만 모았을 때는 크롭을 먼저 만든다. `--dst` 를 주지 않으면 `data/crops` 에 쓰므로, 촬영할 때 저장해 둔 크롭이 있으면 다른 폴더로 받는다.
+
+```bash
+python -m vision.pipeline crop --dst out/crops      # data/raw → out/crops
 ```
 
 학습과 검증은 옷 단위로 나눈다. 같은 옷의 사진이 양쪽에 섞이면 검증 정확도가 실제보다 높게 나오기 때문이다.
 촬영 사진이 있으면 검증은 촬영 사진으로만 한다.
-Colab에서는 `train_colab.ipynb` 를 위에서부터 실행한다.
 
 ## 다른 코드에서 사용
 
@@ -180,7 +203,7 @@ attrs = extract_attributes(session.results)   # OPENAI_API_KEY 필요. backend="
 | `waiting` | 옷을 기다리는 중. `hint` 에 통과하지 못한 이유가 들어 있다 |
 | `holding` | 옷이 잡혔고 유지 시간을 채우는 중. `remaining` 에 남은 시간(초)이 들어 있다 |
 | `captured` | 한 장 저장됨. `message` 가 다음 방향 안내로 바뀐다 |
-| `wrong_view` | 안내한 방향과 다른 면으로 판단되어 다시 요청 |
+| `wrong_view` | 안내한 방향과 다른 면으로 판단되어 다시 요청 (방향 분류 모델을 둔 경우에만) |
 | `done` | 두 장 모두 저장됨 |
 
 LLM과 추출 항목은 `vision/config.py` 의 `LLM_BACKENDS`, `ATTRIBUTES` 에서 바꾼다.
@@ -194,7 +217,7 @@ python demo_webcam.py --llm-backend ollama
 소형 모델을 쓰는 구성으로 실행하면 시작할 때 모델을 미리 올리고, 쓰지 않는 동안에도 내려가지 않게 유지한다. Ollama는 마지막 요청 뒤 5분이 지나면 모델을 내리는데, 다시 올리는 십여 초 동안 등록 화면이 멈추기 때문이다.
 
 `vision_model1/.env` 에 Langfuse 키(`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`)가 있으면 LLM을 호출할 때마다 입력, 응답, 소요 시간, 토큰 사용량이 Langfuse에 기록된다. 키가 없으면 기록 없이 동작한다.
-속성을 추출할 때는 종류(상의/하의/외투)도 LLM이 다시 정하고, 그 값을 화면과 DB에 쓴다. 분류 모델은 공개 데이터로만 학습한 상태라 손에 든 외투를 상의나 하의로 답하는 경우가 있어서다. LLM을 쓰지 않으면 분류 모델의 답을 그대로 쓴다.
+`--llm` 만 주면 종류(상의/하의/외투)도 속성을 추출하는 LLM이 함께 정하고, 그 값을 화면과 DB에 쓴다. LLM을 쓰지 않으면 분류 모델의 답을 그대로 쓴다.
 
 종류를 누가 정하는 것이 정확한지 비교할 수 있도록, 속성 추출은 그대로 두고 종류를 정하는 쪽만 `--category` 로 바꿀 수 있다. 어느 쪽을 고르든 분류 모델의 답은 터미널에 함께 출력한다.
 
@@ -203,9 +226,31 @@ python demo_webcam.py --llm-backend ollama
 | `resnet` | 직접 학습한 분류 모델 | 종류를 고정해 두고 LLM이 나머지를 추출 |
 | `gemma` | 이 PC의 소형 모델 (종류만 묻는다) | 위와 같음 |
 | `gpt` | OpenAI API | 종류와 속성을 한 번의 요청으로 추출 |
-두 장을 다 찍은 뒤에는 사진이 실제로 어느 면인지도 LLM에게 묻는다. 앞뒤가 바뀌어 찍혔으면 순서를 바로잡고, 같은 면이 두 번 찍혔으면 빠진 면만 다시 찍게 한다. 방향은 가장 먼저 부르는 LLM에게 묻는다. `--category gemma` 처럼 소형 모델이 앞에 있는 구성에서는 잘못 찍힌 사진이 유료 API까지 가지 않는다. 무지 티셔츠처럼 앞뒤를 구분할 단서가 없으면 안내한 순서를 그대로 믿는다.
+
+방향 확인은 LLM이 한다. 두 장을 다 찍은 뒤에 사진이 실제로 어느 면인지도 LLM에게 묻는다. 앞뒤가 바뀌어 찍혔으면 순서를 바로잡고, 같은 면이 두 번 찍혔으면 빠진 면만 다시 찍게 한다. 방향은 가장 먼저 부르는 LLM에게 묻는다. `--category gemma` 처럼 소형 모델이 앞에 있는 구성에서는 잘못 찍힌 사진이 유료 API까지 가지 않는다. 무지 티셔츠처럼 앞뒤를 구분할 단서가 없으면 안내한 순서를 그대로 믿는다.
+촬영 직후에 분류 모델로 방향을 거르는 경로도 코드에 있지만(`weights/view.pt` 가 있을 때만 동작), 방향 분류 모델은 저장소에 포함하지 않았고 기본 구성에서는 쓰지 않는다.
 
 속성 이름은 팀 DB의 `clothes.attributes` 와 같다. 색, 무늬, 길이처럼 값 목록이 있는 속성은 LLM이 그 안에서만 답하도록 응답 형식으로 제한한다. 답이 정해진 값으로 나와야 정답과 비교해 정확도를 잴 수 있고, DB에서도 같은 속성끼리 묶인다.
+
+### 속성 표
+
+| 속성 | 값 |
+|---|---|
+| 세부 종류 (`clothing_type`) | 상의: 티셔츠, 셔츠, 폴로셔츠, 맨투맨, 후드티, 니트 |
+| | 하의: 청바지, 슬랙스, 면바지, 조거팬츠, 카고팬츠, 치마 |
+| | 외투: 재킷, 청재킷, 코트, 트렌치코트, 패딩, 점퍼, 후드집업, 가디건, 조끼 |
+| 색 (`colors`) | 검정, 흰색, 회색, 베이지, 갈색, 남색, 파랑, 하늘색, 카키, 초록, 빨강, 주황, 분홍, 노랑, 보라. 넓은 면적 순으로 최대 2개 |
+| 무늬 (`pattern`) | 무지, 줄무늬, 체크, 도트, 프린트, 배색 |
+| 소매 (`sleeve_length`) | 민소매, 반소매, 긴소매. 하의는 해당 없음 |
+| 길이 (`garment_length`) | 상의·외투: 짧음, 보통, 긺. 하의: 반바지, 긴바지 (치마는 해당 없음) |
+| 설명 (`description`) | 눈에 보이는 특징을 한두 문장으로. 세부 종류, 색, 무늬, 소매(하의는 바지 길이)는 위에서 고른 단어를 그대로 쓴다 |
+
+목록에 맞는 값이 없으면 `기타`로 받는다. 값마다의 판단 기준은 `ATTRIBUTES` 의 `desc` 에 있고, LLM에 그대로 전달된다.
+
+- 반바지는 세부 종류가 아니라 길이로 적는다. 세부 종류는 생김새로 나눈 것이라, 길이로 나눈 말이 섞이면 데님 반바지가 청바지인지 반바지인지 정해지지 않는다.
+- 다른 옷 위에 걸쳐 입는 후드집업, 가디건, 조끼는 외투로 본다.
+- 핏은 묻지 않는다. 손에 들고 찍은 사진으로는 입었을 때의 품을 판단할 근거가 없다.
+- 추천 단계는 설명 문장과 코디 조건 문장을 비교해 옷을 찾는다. 양쪽이 같은 말을 쓰도록 설명 문장에 이 값들을 그대로 넣고, 추천 쪽 지시문(`Recommendation/prompts.py`)에도 같은 목록을 적어 둔다. 목록을 바꾸면 그 지시문과 이미 등록된 옷의 설명, 추천 쪽 색인을 함께 다시 만들어야 한다.
 
 ## DB 등록
 
@@ -222,7 +267,11 @@ IMPORT_USER_ID=<옷 주인으로 기록할 사용자 UUID>
 python demo_webcam.py --db
 ```
 
-여기서 채우는 값은 이름, 종류, 이미지 정보까지다. 색과 무늬 같은 속성은 추천 파트의 분석 스크립트가 저장된 이미지를 읽어 채운다.
+`--llm` 을 함께 주면 LLM이 추출한 설명과 속성도 같은 줄에 채운다. 추천 파트의 분석 스크립트가 채우는 칸(`description`, `attributes`,
+`color`, `pattern`, 분석 상태)을 채우므로, 분석 스크립트는 이 옷을 이미 분석한 옷으로 보고 건너뛴다. 옷 한 벌에 LLM을 한 번만 부르게 된다.
+`attributes` 안의 항목은 분석 스크립트의 것과 달리 위 속성 표의 항목이다.
+등록 단계에서 채운 줄은 `attributes` 안의 `extracted_by: vision_model1` 로 구분할 수 있다.
+`--llm` 없이 등록하면 이름, 종류, 이미지 정보까지만 채우고 속성은 분석 스크립트에 맡긴다.
 DB에는 옷 한 벌당 사진이 한 장만 들어가므로 앞면을 올린다. 종류는 앞·뒤 두 장의 분류 결과를 합쳐 정한 값이고, `--llm` 을 함께 주면 LLM이 정한 값이다.
 
 코드에서 직접 부를 때는 다음과 같이 쓴다.
@@ -231,7 +280,34 @@ DB에는 옷 한 벌당 사진이 한 장만 들어가므로 앞면을 올린다
 from vision.db import connect, register_garment
 
 row = register_garment(session.results, client=connect())   # row["id"] 가 clothes.id
+row = register_garment(session.results, client=connect(), attributes=attrs, model="gpt-5.6")   # 속성까지
 ```
+
+## 종류 결정 방법 비교
+
+종류(상의/하의/외투)를 누가 정하느냐에 따른 차이를 같은 사진으로 비교한다. `--save-raw` 로 모은 사진(`data/raw/<옷ID>_<종류>/<방향>/`)을
+등록할 때와 같은 방법으로 오려 방법마다 차례로 넣고, 폴더 이름의 종류를 정답으로 채점한다.
+
+```bash
+python compare.py                             # resnet_public, resnet, gemma, gpt 모두
+python compare.py --versions resnet gpt       # 일부만
+python compare.py --weights 다른폴더          # 다른 폴더의 분류 모델로
+python compare.py --src data/crops --cropped --held-out   # 학습에 쓰지 않은 옷만 (오려 둔 사진으로)
+```
+
+`resnet_public` 은 촬영 사진으로 이어서 학습하기 전의 분류 모델(`weights/category_public.pt`)이다. 등록에는 쓰지 않고,
+이어서 학습한 효과를 보려고 비교에만 넣는다. 파일이 없으면 건너뛴다.
+
+방법별 종류 정확도, 걸린 시간(종류가 정해지기까지 / 전체), 토큰 수를 표로 출력하고 `out/compare/<실행 시각>/` 에 남긴다.
+
+| 파일 | 내용 |
+|---|---|
+| `results.csv` | 옷 한 벌 × 방법 하나가 한 줄 |
+| `summary.csv` | 방법별 요약 (출력된 표와 같다) |
+| `crops/` | 모델에 실제로 들어간 사진 |
+
+Langfuse 키가 있으면 옷 한 벌 × 방법 하나가 기록 하나(`compare_<방법>`)로 남는다. 방법 이름이 태그로, 맞혔는지가 `category_correct` 점수로 붙고,
+한 번의 실행은 같은 세션으로 묶인다. 분류 모델은 LLM 호출이 아니어서 결과를 `resnet_category` 구간으로 따로 적는다.
 
 ## 단계별 비교
 
@@ -242,7 +318,7 @@ row = register_garment(session.results, client=connect())   # row["id"] 가 clot
 | `use_crop=False` | 탐지·크롭 없이 원본 사진을 그대로 사용 |
 | `remove_bg=False` | 박스만 자르고 배경은 남김 |
 | `use_category=False` | 종류 분류 생략 |
-| `use_view=False` | 방향 분류 생략 |
+| `use_view=False` | 방향 분류 생략 (방향 분류 모델을 둔 경우) |
 
 ## 라이선스
 

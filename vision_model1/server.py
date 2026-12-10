@@ -139,6 +139,7 @@ def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=conf
         print("저장된 방향: " + ", ".join(config.KOREAN[r.view] for r in session.results)
               + (f" / 종류: {result['category']}" if result["category"] else ""))
         category = session.category   # 분류 모델의 답. LLM을 쓰면 LLM의 답으로 바꾼다
+        attrs = None                  # LLM이 추출한 속성. 추출에 실패하면 비어 있는 채로 등록한다
 
         if use_llm:
             from vision.llm import analyze_garment, category_source
@@ -165,7 +166,8 @@ def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=conf
             await sock.send_json({"type": "busy", "message": "옷장에 등록하는 중입니다"})
             try:
                 row = await run_in_threadpool(register_garment, session.results,
-                                              client=db_client, category=category)
+                                              client=db_client, category=category, attributes=attrs,
+                                              model=config.LLM_BACKENDS[llm_backend]["model"])
                 print(f"[db] 등록 완료: {row['name']} (id {row['id']})")
                 result["registered"] = row["name"]
             except Exception as e:
@@ -226,7 +228,7 @@ def main():
     p.add_argument("--weights", default=str(config.WEIGHT_DIR))
     p.add_argument("--save-raw", default=None,
                    help="저장된 원본 프레임을 <폴더>/<방향>/ 아래에 남긴다. 예) data/raw/01_top")
-    p.add_argument("--save-crop", default=None, help="크롭된 이미지를 남길 폴더")
+    p.add_argument("--save-crop", default=None, help="크롭된 이미지를 <폴더>/<방향>/ 아래에 남긴다")
     p.add_argument("--llm", action="store_true", help="촬영이 끝나면 LLM으로 속성을 추출한다")
     p.add_argument("--llm-backend", choices=list(config.LLM_BACKENDS), default=None,
                    help="속성 추출에 쓸 LLM. 주면 --llm 도 켜진다 (기본: config.LLM_BACKEND)")

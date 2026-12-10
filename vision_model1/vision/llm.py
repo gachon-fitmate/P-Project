@@ -10,12 +10,14 @@ LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY 가 있으면 호출 기록을 Langfuse
     attrs = extract_attributes(results, category="outer")    # 종류를 정해 주고 나머지만 묻기
     attrs = analyze_garment(results, category_by="gemma")    # 종류는 소형 모델, 속성은 OpenAI API
     attrs = analyze_garment(results, on_views=session.apply_views)   # 앞뒤가 맞게 찍혔는지도 확인
+    attrs = analyze_garment(results, calls=log)              # 호출별 소요 시간과 토큰 수를 log 에 받기
 """
 
 import base64
 import io
 import json
 import os
+import time
 import urllib.request
 
 from . import config
@@ -140,7 +142,7 @@ def _ask_responses(client, model, content, schema, **extra):
                          "schema": schema, "strict": True}},
         **extra,
     )
-    return response.output_text
+    return response.output_text, getattr(response, "usage", None)
 
 
 def _ask_chat(client, model, content, schema, **extra):
@@ -157,11 +159,22 @@ def _ask_chat(client, model, content, schema, **extra):
         temperature=0,
         **extra,
     )
-    return response.choices[0].message.content
+    return response.choices[0].message.content, getattr(response, "usage", None)
 
 
-def _request(results, backend, schema, name, client=None, model=None, category=None):
-    """사진과 응답 형식을 보내고 답을 dict로 받는다. 사진별 방향을 물었으면 "views" 에 모아 준다."""
+def _tokens(usage):
+    """응답에 실린 (입력, 출력) 토큰 수. 두 API가 같은 값을 다른 이름으로 준다."""
+    def read(*names):
+        return next((getattr(usage, n) for n in names if getattr(usage, n, None) is not None), None)
+
+    return read("input_tokens", "prompt_tokens"), read("output_tokens", "completion_tokens")
+
+
+def _request(results, backend, schema, name, client=None, model=None, category=None, calls=None):
+    """사진과 응답 형식을 보내고 답을 dict로 받는다. 사진별 방향을 물었으면 "views" 에 모아 준다.
+
+    calls 에 리스트를 주면 이 호출의 소요 시간과 토큰 수를 덧붙인다.
+    """
     # 기록에 붙일 이름과 정보. Langfuse 클라이언트만 받는 인자라 기록을 켰을 때만 넘긴다
     extra = {}
     if client is None and tracing_enabled():
@@ -171,7 +184,14 @@ def _request(results, backend, schema, name, client=None, model=None, category=N
     model = model or config.LLM_BACKENDS[backend]["model"]
     ask = _ask_chat if backend == "ollama" else _ask_responses
     asked = "view_1" in schema["properties"]
-    answer = json.loads(ask(client, model, build_content(results, category, numbered=asked), schema, **extra))
+    started = time.perf_counter()
+    text, usage = ask(client, model, build_content(results, category, numbered=asked), schema, **extra)
+    if calls is not None:
+        tokens_in, tokens_out = _tokens(usage)
+        calls.append({"name": name, "backend": backend, "model": model,
+                      "seconds": time.perf_counter() - started,
+                      "input_tokens": tokens_in, "output_tokens": tokens_out})
+    answer = json.loads(text)
     if "base_url" in config.LLM_BACKENDS[backend]:
         try:
             keep_loaded(backend)   # 방금 요청으로 유지 시간이 기본값(5분)으로 돌아갔다
@@ -209,8 +229,16 @@ def _owner(clothing_type):
     return owners[0] if len(owners) == 1 else None
 
 
+def _misfit(answer, attributes, category):
+    """종류를 모르는 채 고른 값 가운데 그 종류의 목록에 없는 것이 있는지 본다."""
+    return any(
+        isinstance(spec.get("choices"), dict) and answer.get(name) not in _choices(spec, category)
+        for name, spec in attributes.items()
+    )
+
+
 def extract_attributes(results, backend=config.LLM_BACKEND, attributes=config.ATTRIBUTES,
-                       client=None, model=None, category=None, ask_views=False):
+                       client=None, model=None, category=None, ask_views=False, calls=None):
     """옷 한 벌의 처리 결과 묶음을 한 번의 요청으로 보내고 속성을 dict로 받는다.
 
     방향별로 따로 물으면 답이 엇갈릴 수 있고, 뒷면에만 있는 무늬처럼 여러 장을 같이 봐야
@@ -223,11 +251,20 @@ def extract_attributes(results, backend=config.LLM_BACKEND, attributes=config.AT
     """
     views = len(results) if ask_views else 0
     answer = _request(results, backend, _schema(attributes, category, views), "garment_attributes",
-                      client, model, category)
+                      client, model, category, calls)
     if category is None:
         # 세부 종류는 한 종류에만 속하므로 둘이 어긋나면 세부 종류 쪽을 따른다 (후드집업이면 외투)
         said = CATEGORY_KEYS[answer.pop("category")]
         category = _owner(answer.get("clothing_type")) or said
+        if _misfit(answer, attributes, category):
+            # 길이처럼 종류마다 목록이 다른 속성은 합친 목록에서 골랐다. 정해진 종류의 목록에 없는
+            # 값이 나왔으면(하의인데 "보통") 종류를 알려 주고 속성만 다시 묻는다
+            views = answer.get("views")
+            answer = extract_attributes(results, backend, attributes, client, model, category,
+                                        calls=calls)
+            del answer["category"]
+            if views is not None:
+                answer["views"] = views
     for name, spec in attributes.items():
         # 개수 제한은 응답 형식으로 강제하지 않고 받은 뒤에 자른다
         if "max_items" in spec:
@@ -235,13 +272,14 @@ def extract_attributes(results, backend=config.LLM_BACKEND, attributes=config.AT
     return {"category": category, **answer}
 
 
-def classify_category(results, backend=config.LLM_BACKEND, client=None, model=None, ask_views=False):
+def classify_category(results, backend=config.LLM_BACKEND, client=None, model=None, ask_views=False,
+                      calls=None):
     """종류(상의/하의/외투)만 묻는다. 속성을 추출하는 LLM과 다른 쪽에 종류를 맡길 때 쓴다.
 
     (종류, 사진별 방향)을 돌려준다. ask_views 가 아니면 방향은 None 이다.
     """
     schema = _schema({}, views=len(results) if ask_views else 0)
-    answer = _request(results, backend, schema, "garment_category", client, model)
+    answer = _request(results, backend, schema, "garment_category", client, model, calls=calls)
     return CATEGORY_KEYS[answer["category"]], answer.get("views")
 
 
@@ -250,7 +288,7 @@ def category_source(backend=config.LLM_BACKEND, category_by=None):
     return category_by or next(k for k, v in config.CATEGORY_SOURCES.items() if v == backend)
 
 
-def analyze_garment(results, backend=config.LLM_BACKEND, category_by=None, on_views=None):
+def analyze_garment(results, backend=config.LLM_BACKEND, category_by=None, on_views=None, calls=None):
     """종류를 정한 뒤 속성을 추출한다. category_by 는 config.CATEGORY_SOURCES 의 이름이다.
 
     종류를 정하는 쪽이 속성을 추출하는 LLM과 같으면 한 번의 요청으로 함께 묻고,
@@ -260,6 +298,9 @@ def analyze_garment(results, backend=config.LLM_BACKEND, category_by=None, on_vi
     (RegistrationSession.apply_views). "retake" 가 돌아오면 다시 찍어야 하는 사진이므로
     속성을 추출하지 않고 None 을 돌려준다. 방향은 가장 먼저 부르는 LLM에게 묻는다. 종류를
     소형 모델이 정하는 구성에서는 잘못 찍힌 사진이 유료 API까지 가지 않는다.
+
+    calls 에 리스트를 주면 LLM을 부를 때마다 {name, backend, model, seconds, input_tokens,
+    output_tokens} 를 덧붙인다. 구성별 시간과 토큰 수를 비교할 때 쓴다 (compare.py).
     """
     asked = config.CATEGORY_SOURCES[category_source(backend, category_by)]
     category = None
@@ -270,12 +311,13 @@ def analyze_garment(results, backend=config.LLM_BACKEND, category_by=None, on_vi
         if category is None:
             raise ValueError("분류 모델의 결과가 없어 종류를 정할 수 없습니다. weights/category.pt 가 필요합니다.")
     elif asked != backend:
-        category, views = classify_category(results, asked, ask_views=on_views is not None)
+        category, views = classify_category(results, asked, ask_views=on_views is not None, calls=calls)
         if views and on_views(views) == "retake":
             return None
         on_views = None   # 방향은 확인했다. 속성을 물을 때는 바로잡힌 방향을 알려 준다
 
-    attrs = extract_attributes(results, backend, category=category, ask_views=on_views is not None)
+    attrs = extract_attributes(results, backend, category=category, ask_views=on_views is not None,
+                               calls=calls)
     if on_views and on_views(attrs.pop("views")) == "retake":
         return None
     return attrs
