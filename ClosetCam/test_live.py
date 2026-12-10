@@ -108,7 +108,7 @@ def test_late():
             live.EVENTS = Path(d) / "events.jsonl"
             live.db.on = lambda: True
             live.db.pull = lambda taken=(): len(reg)
-            live.db.push = lambda e: wrote.append(("push", e["item"], e["action"])) or ["is_available"]
+            live.db.push = lambda e: wrote.append(("push", e["item"], e["action"])) or ["location_verified_at"]
             live.db.place = lambda item, slot: wrote.append(("place", item, slot)) or ["storage_location"]
             live.db.ids = lambda: {k: "id-" + k for k in reg}
             live.registered = lambda cid=None, bg="rembg": dict(reg)
@@ -133,6 +133,16 @@ def test_late():
             live.refresh(t)
             live.paired(d, t.real)([(e2, {"slot": 5, "t": e2["end"], "state": "with_clothes"})], [])
             assert ("place", "hat", 5) in wrote and ("place", "U2", 5) not in wrote, wrote
+            wrote.clear()
+            hat = lambda action, ago: t.move(action, [b[4][None]], live.time.time() - ago, live.time.time() - ago + 1, crop="track/z.jpg")
+            out, back, out2 = hat("out", 20), hat("in", 15), hat("out", 10)  # taken out again before its 입고 was paired
+            assert [e["item"] for e in (out, back, out2)] == ["hat"] * 3
+            said = live.paired(d, t.real, t.last)
+            said([(back, {"slot": 6, "t": back["end"], "state": "with_clothes"})], [])
+            assert wrote == []  # the 출고's null stays
+            back = hat("in", 5)
+            said([(back, {"slot": 5, "t": back["end"], "state": "with_clothes"})], [])
+            assert wrote == [("place", "hat", 5)], wrote
             assert live.slot_of(d, "hat") == 5 and live.slot_of(d, "nobody") is None
     finally:
         (live.db.on, live.db.pull, live.db.push, live.db.place, live.db.ids, live.registered, live.inside, live.match.twins,

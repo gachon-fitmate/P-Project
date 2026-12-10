@@ -16,7 +16,7 @@ DOOR = "@문"  # key + DOOR: how a registered garment looked at the door the las
 class Track:
     def __init__(self, registered, out, decide, margin, same=None, inside=None):
         """registered: {garment key: embeddings [(views, dim) per model]}; decide(query, closet, same) -> (key or None, p, look-alikes);
-        same: {key: the keys that look the same}; inside: {key: in the closet at the start} (the team DB's is_available), else in"""
+        same: {key: the keys that look the same}; inside: {key: in the closet at the start} (the team DB's storage_location), else in"""
         self.out, self.file, self.registered = Path(out), Path(out) / "track.jsonl", registered
         self.decide, self.margin, self.same0, self.inside0 = decide, margin, same or {}, inside or {}
         self.log = [json.loads(l) for l in self.file.read_text(encoding="utf-8").splitlines() if l.strip()] if self.file.exists() else []
@@ -124,6 +124,10 @@ class Track:
         """the registered key an unsure item turned out to be, else the item itself"""
         as_ = next((e["as"] for e in self.log[::-1] if e.get("resolve") == item), None)
         return as_ if as_ and as_ != NEW else item
+
+    def last(self, item):
+        """when this garment's newest move ended, None if it never passed"""
+        return next((e["end"] for e in self.moves()[::-1] if e["item"] == item), None)
 
     def recheck(self, keys, since):
         """garments just registered (keys of self.registered) against the unregistered / unsure ones that passed the door since

@@ -6,8 +6,9 @@ Unset -> off: everything stays on this PC exactly as before.
           The DB keeps one photo per garment: back.* / side.* put in the same folder by hand stay local and are used too.
   push(e): after a move of a DB garment, the columns the table has get it; what it has no column for -> db_local.jsonl.
   place(item, slot): the inside camera saw it hung on rail slot 1-8 (live.py pairs the cameras) -> storage_location.
-          출고 leaves it (the slot it was last on): is_available=False already says it is out of the closet.
-  inside(): is_available as pulled: a DB garment starts in or out of the closet as the DB says (track.Track inside=).
+  storage_location says both (user, 12-10): a slot number = in the closet, on that slot; null = out (push() of a 출고 empties
+          it). is_available is neither read nor written. A 입고 the inside camera did not pair has no slot: it stays null.
+  inside(): storage_location as pulled: a DB garment starts in or out of the closet as the DB says (track.Track inside=).
 Unregistered / unsure garments have no row: they stay in the local log (track.jsonl) only."""
 import json, os, shutil
 from datetime import datetime
@@ -17,7 +18,6 @@ import requests
 ROOT = Path(__file__).resolve().parent
 CACHE, LOCAL = ROOT / "db_cache", ROOT / "db_local.jsonl"
 TABLE = "clothes"
-IN_CLOSET = True  # is_available = the garment is really in the closet (team, 11-29)
 TIMEOUT = 15
 
 
@@ -71,11 +71,11 @@ def columns():
 
 
 def inside():
-    """{garment key: in the closet} as the DB's is_available said at the last pull (or last push): where Track starts"""
+    """{garment key: in the closet} as the DB's storage_location said at the last pull (or last write): where Track starts"""
     out = {}
     for k, i in ids().items():
-        if (f := CACHE / i / "row.json").exists() and "is_available" in (r := json.loads(f.read_text(encoding="utf-8"))):
-            out[k] = r["is_available"] == IN_CLOSET
+        if (f := CACHE / i / "row.json").exists() and "storage_location" in (r := json.loads(f.read_text(encoding="utf-8"))):
+            out[k] = r["storage_location"] not in (None, "")
     return out
 
 
@@ -115,7 +115,7 @@ def push(e):
     i = ids().get(e["item"])
     if not (on() and i):
         return []
-    want = {"is_available": (e["action"] == "in") == IN_CLOSET,
+    want = {**({"storage_location": None} if e["action"] == "out" else {}),  # 입고: place() writes the slot once it is paired
             "location_verified_at": datetime.fromtimestamp(e["end"]).astimezone().isoformat(),
             "last_action": e["action"], "last_move_started_at": datetime.fromtimestamp(e["start"]).astimezone().isoformat(),
             "match_p": e["p"], "move_crop": e.get("crop")}
