@@ -25,7 +25,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-
 from vision import config
 from vision.dataset import next_garment
 from vision.pipeline import Pipeline

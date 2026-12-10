@@ -1,0 +1,17 @@
+{
+  "slot_layout": "hanger_live_slots.json",
+  "door_state_file": "door_state.txt",
+  "hook_weights": "hanger_runs/detect5/weights/best.pt",
+  "state_weights": "hanger_state_runs/classify2/weights/best.pt",
+  "endpoint": "http://127.0.0.1:8000/events/hanger",
+  "camera": {
+    "backend": "v4l2",
+    "index": 0,
+    "width": 1280,
+    "height": 720
+  },
+  "hook_conf": 0.60,
+  "min_state_score": 0.70,
+  "crop_width": 0.10,
+  "crop_height": 0.55
+}
