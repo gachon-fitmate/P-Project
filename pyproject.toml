@@ -1,0 +1,75 @@
+# Python 의존성의 기준 파일입니다. 정확한 설치 버전은 uv.lock에서 관리합니다.
+# 개발·CI 설치: uv sync --locked
+# 운영 설치: uv sync --locked --no-dev
+[project]
+name = "p-project"
+version = "0.1.0"
+description = "LangGraph 기반 옷장 조회 및 AI 코디 추천 서비스"
+readme = "README.md"
+# .python-version의 3.14.0과 같은 Python 3.14 계열을 사용합니다.
+requires-python = ">=3.14,<3.15"
+
+# 애플리케이션 실행 의존성 (requirements.txt와 별도로 수동 이중 관리하지 않음)
+dependencies = [
+    # 데이터 저장·검색
+    "supabase>=2,<3",
+    "chromadb>=1,<2",
+    # 환경변수·이미지 처리
+    "python-dotenv>=1,<2",
+    "Pillow>=10,<13",
+    # AI 호출·입출력 검증
+    "openai>=2,<3",
+    "pydantic>=2,<3",
+    # 데이터 등록 스크립트의 진행 표시
+    "tqdm>=4.66,<5",
+    # 추천 그래프와 실행 추적 (현재 코드에서 직접 사용)
+    "langgraph>=1,<2",
+    "langfuse==5.2.0",
+    "langsmith>=0.14.9,<1",
+    "typing-extensions>=4.7,<5",
+]
+
+[dependency-groups]
+# 테스트는 Python 기본 unittest를 사용하므로 pytest는 추가하지 않습니다.
+# Ruff의 실제 설치 버전도 uv.lock에 고정됩니다.
+dev = [
+    "ruff",
+]
+
+[tool.uv]
+# 배포용 Python 패키지로 설치하지 않고,
+# 저장소 루트에서 모듈을 실행하는 애플리케이션으로 관리
+package = false
+
+[tool.ruff]
+# 포맷 명령의 목표 줄 길이이며 모든 긴 줄을 오류로 처리하는 설정은 아닙니다.
+line-length = 100
+target-version = "py314"
+
+# Ruff의 기본 제외 목록에 프로젝트 경로를 추가
+extend-exclude = [
+    "frontend",
+    "DataBase/chroma_data",
+    "database/chroma_data",
+]
+
+[tool.ruff.lint]
+# 현재 통과한 기본 오류 검사와 import 정렬 규칙을 유지합니다.
+# E4/E7/E9: 주요 코드 오류
+# F: 미사용 import, 정의되지 않은 이름 등
+# I: import 정렬
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+# import 정렬 시 외부 라이브러리와 구분할 프로젝트 모듈
+known-first-party = [
+    "DataBase",
+    "Recommendation",
+    "app_tracing",
+]
+
+# React 의존성과 테스트는 frontend/package.json 및 package-lock.json에서 관리합니다.
+# Python 테스트: uv run --locked python -m unittest discover -s tests
+# 코드 검사: uv run --locked ruff check .
+# 포맷 검사: uv run --locked ruff format . --check
+# 앱 실행: uv run --locked python -m DataBase.ui

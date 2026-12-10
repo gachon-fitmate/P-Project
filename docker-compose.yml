@@ -1,0 +1,55 @@
+# Local: docker compose up --build -d
+# Logs: docker compose logs -f api
+# Stop: docker compose down (do not add -v if keeping Chroma data)
+name: p-project-local
+
+services:
+  api:
+    image: p-project-api:local
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    pull_policy: build
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8501"
+      CHROMA_MODE: persistent
+      CHROMA_PATH: /app/DataBase/chroma_data
+      ALLOWED_HOSTS: "localhost,127.0.0.1"
+      ALLOWED_ORIGINS: "http://localhost:${LOCAL_PORT:-8501},http://127.0.0.1:${LOCAL_PORT:-8501}"
+    expose:
+      - "8501"
+    volumes:
+      - chroma-data:/app/DataBase/chroma_data
+    # Inherit the /healthz HEALTHCHECK from Dockerfile.
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    image: p-project-frontend:local
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    pull_policy: build
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8501}:8080"
+    # No runtime API keys or Chroma volume are passed to the frontend.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # First use: Docker copies the image's Chroma data into the empty volume.
+  # Subsequent builds retain existing volume data; they do not overwrite it.
+  chroma-data:

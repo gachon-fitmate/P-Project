@@ -1,0 +1,307 @@
+name: P-Project CD
+
+on:
+  # main의 CI 완료 시 실행하며, 아래 build 조건에서 push·성공 여부를 확인합니다.
+  workflow_run:
+    workflows: ['P-Project CI']
+    types: [completed]
+    branches: [main]
+  # Manual execution restores the previous successful release; it never builds untested code.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p-project-production
+  cancel-in-progress: false
+
+# Server prerequisites (for the GCE_USERNAME account):
+# - Docker Engine + Compose v2 with `up --wait`, and docker access without sudo.
+# - Runtime .env is written from GitHub Secrets on deploy (retained on rollback).
+# - docker login ghcr.io using a read:packages token for private images.
+# GitHub Secrets: GCE_HOST, GCE_USERNAME, GCE_SSH_KEY, GCE_KNOWN_HOSTS.
+# GCE_KNOWN_HOSTS must contain a separately verified SSH host key, not an unchecked scan.
+
+jobs:
+  build:
+    name: Build verified commit and push to GHCR
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api_image: ${{ steps.reference.outputs.api_image }}
+      frontend_image: ${{ steps.reference.outputs.frontend_image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          lfs: true
+      - name: Require the Chroma snapshot in the checkout
+        run: |
+          test -s DataBase/chroma_data/chroma.sqlite3 || {
+            echo '::error::Chroma snapshot missing. Commit the complete stopped database snapshot (or supply it in CI before building).'
+            exit 1
+          }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name and verified commit tag
+        id: metadata
+        env:
+          REPOSITORY: ${{ github.repository }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          echo "name=ghcr.io/${REPOSITORY,,}/p-project" >> "$GITHUB_OUTPUT"
+          echo "tag=$VERIFIED_SHA" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        id: build-api
+        with:
+          context: .
+          file: Dockerfile.api
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.metadata.outputs.name }}-api:${{ steps.metadata.outputs.tag }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - uses: docker/build-push-action@v6
+        id: build-frontend
+        with:
+          context: .
+          file: Dockerfile.frontend
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.metadata.outputs.name }}-frontend:${{ steps.metadata.outputs.tag }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+      - name: Export immutable image reference
+        id: reference
+        env:
+          IMAGE_NAME: ${{ steps.metadata.outputs.name }}
+          API_DIGEST: ${{ steps.build-api.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.build-frontend.outputs.digest }}
+        run: |
+          echo "api_image=$IMAGE_NAME-api@$API_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "frontend_image=$IMAGE_NAME-frontend@$FRONTEND_DIGEST" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy or restore previous release
+    needs: build
+    if: >-
+      always() && !cancelled() &&
+      (needs.build.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      GCE_HOST: ${{ secrets.GCE_HOST }}
+      GCE_USERNAME: ${{ secrets.GCE_USERNAME }}
+      API_IMAGE: ${{ needs.build.outputs.api_image }}
+      FRONTEND_IMAGE: ${{ needs.build.outputs.frontend_image }}
+      RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      MODE: ${{ github.event_name == 'workflow_dispatch' && 'rollback' || 'deploy' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: docker-compose.prod.yml
+          sparse-checkout-cone-mode: false
+          lfs: false
+      - name: Configure verified SSH access
+        env:
+          SSH_KEY: ${{ secrets.GCE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.GCE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$GCE_USERNAME" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$GCE_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          test -n "$SSH_KEY"
+          test -n "$KNOWN_HOSTS"
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n  ConnectTimeout 15\n' > ~/.ssh/config
+      - name: Transfer the verified Compose file
+        if: env.MODE == 'deploy'
+        run: |
+          set -euo pipefail
+          ssh "$GCE_USERNAME@$GCE_HOST" "mkdir -p ~/p-project/releases/$RELEASE_ID"
+          scp docker-compose.prod.yml "$GCE_USERNAME@$GCE_HOST:p-project/releases/$RELEASE_ID/docker-compose.prod.yml"
+      - name: Write runtime settings to server
+        if: env.MODE == 'deploy'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          IMPORT_USER_ID: ${{ secrets.IMPORT_USER_ID }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_VISION_MODEL: ${{ secrets.OPENAI_VISION_MODEL }}
+          CHROMA_COLLECTION: ${{ secrets.CHROMA_COLLECTION }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+          LANGSMITH_TRACING: ${{ secrets.LANGSMITH_TRACING }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          LANGSMITH_AGENT_ID: ${{ secrets.LANGSMITH_AGENT_ID }}
+          LANGSMITH_ENDPOINT: ${{ secrets.LANGSMITH_ENDPOINT }}
+          PUBLIC_HOST: ${{ secrets.PUBLIC_HOST }}
+          PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN }}
+          PROD_PORT: ${{ secrets.PROD_PORT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime_env=$(mktemp)
+          trap 'rm -f "$runtime_env"' EXIT
+
+          python - "$runtime_env" <<'PY'
+          import os
+          import sys
+
+          keys = [
+              "SUPABASE_URL", "SUPABASE_KEY", "IMPORT_USER_ID",
+              "OPENAI_API_KEY", "OPENAI_VISION_MODEL", "OPENAI_RECOMMENDATION_MODEL",
+              "CHROMA_COLLECTION", "LANGFUSE_TRACING_ENABLED",
+              "LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_BASE_URL",
+              "LANGSMITH_TRACING", "LANGSMITH_API_KEY",
+              "LANGSMITH_AGENT_ID", "LANGSMITH_ENDPOINT",
+              "PUBLIC_HOST", "PUBLIC_ORIGIN", "PROD_PORT",
+          ]
+          required = [
+              "SUPABASE_URL", "SUPABASE_KEY", "IMPORT_USER_ID", "OPENAI_API_KEY",
+          ]
+          for key in required:
+              if not os.environ.get(key, "").strip():
+                  raise SystemExit(f"Missing required GitHub Secret: {key}")
+
+          with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as f:
+              for key in keys:
+                  value = os.environ.get(key, "")
+                  if not value:
+                      continue
+                  if any(c in value for c in ("\n", "\r", "\0")):
+                      raise SystemExit(f"Expected a single-line value: {key}")
+                  # Quote values to preserve literal dollar signs in Compose.
+                  value = value.replace("\\", "\\\\").replace("'", "\\'")
+                  f.write(f"{key}='{value}'\n")
+          PY
+
+          # Replace only after a complete upload; never print runtime secrets.
+          ssh "$GCE_USERNAME@$GCE_HOST" \
+            'set -eu; umask 077; mkdir -p "$HOME/p-project"; tmp=$(mktemp "$HOME/p-project/.env.XXXXXX"); trap '\''rm -f "$tmp"'\'' EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" "$HOME/p-project/.env"' \
+            < "$runtime_env"
+      - name: Apply release and check health (automatic rollback on failure)
+        run: |
+          set -euo pipefail
+          # Validate values before passing them as remote shell arguments.
+          [[ "$RELEASE_ID" =~ ^[0-9]+-[0-9]+$ ]]
+          if [[ "$MODE" == deploy ]]; then
+            [[ "$API_IMAGE" =~ ^ghcr.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
+            [[ "$FRONTEND_IMAGE" =~ ^ghcr.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
+          fi
+          ssh "$GCE_USERNAME@$GCE_HOST" "bash -s -- '$MODE' '$RELEASE_ID' '$API_IMAGE' '$FRONTEND_IMAGE'" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          mode=$1
+          release_id=$2
+          api_image=$3
+          frontend_image=$4
+          root="$HOME/p-project"
+          mkdir -p "$root/releases"
+          exec 9>"$root/.deploy.lock"
+          flock -w 300 9
+          test -s "$root/.env" || { echo 'Missing server runtime .env'; exit 1; }
+          docker compose version
+
+          current=$(readlink -f "$root/current" || true)
+          apply_release() {
+            local release=$1
+            local api_ref frontend_ref
+            if [[ -f "$release/api-image" ]]; then
+              api_ref=$(cat "$release/api-image") || return 1
+              frontend_ref=$(cat "$release/frontend-image") || return 1
+              P_PROJECT_API_IMAGE="$api_ref" P_PROJECT_FRONTEND_IMAGE="$frontend_ref" \
+                docker compose --project-name p-project-prod --env-file "$root/.env" \
+                -f "$release/docker-compose.prod.yml" up -d --remove-orphans --wait --wait-timeout 120
+            else
+              # Restore a pre-split single-image release when migrating.
+              api_ref=$(cat "$release/image") || return 1
+              P_PROJECT_IMAGE="$api_ref" docker compose --project-name p-project-prod \
+                --env-file "$root/.env" -f "$release/docker-compose.prod.yml" \
+                up -d --remove-orphans --wait --wait-timeout 120
+            fi
+          }
+          mark_link() {
+            ln -sfn "$1" "$root/$2.next"
+            mv -Tf "$root/$2.next" "$root/$2"
+          }
+
+          if [[ "$mode" == rollback ]]; then
+            target=$(readlink -f "$root/previous" || true)
+            { test -f "$target/api-image" || test -f "$target/image"; } || { echo 'No previous successful release'; exit 1; }
+          else
+            target="$root/releases/$release_id"
+            test -s "$target/docker-compose.prod.yml"
+            printf '%s\n' "$api_image" > "$target/api-image"
+            printf '%s\n' "$frontend_image" > "$target/frontend-image"
+            ln -sfn "$root/.env" "$target/.env"
+          fi
+
+          if apply_release "$target"; then
+            if [[ -n "$current" && "$current" != "$target" && -d "$current" ]]; then
+              mark_link "$current" previous
+            fi
+            mark_link "$target" current
+            echo "Healthy release: $target"
+          else
+            echo 'Release failed health/startup validation.'
+            if [[ -n "$current" && -d "$current" ]]; then
+              if apply_release "$current"; then
+                echo 'Restored the last successful release and verified health.'
+              else
+                echo 'ERROR: Recovery also failed; inspect the server.'
+              fi
+            else
+              echo 'No previous successful release is available for recovery.'
+            fi
+            exit 1
+          fi
+          # Chroma volumes and old releases are intentionally retained.
+          # Image rollback does not revert database mutations or the shared .env.
+          REMOTE
+      - name: Remove runner SSH credentials
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519
+
+  summary:
+    name: Deployment summary
+    runs-on: ubuntu-latest
+    needs: [build, deploy]
+    if: always()
+    steps:
+      - name: Report actual job results
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          API_IMAGE: ${{ needs.build.outputs.api_image }}
+          FRONTEND_IMAGE: ${{ needs.build.outputs.frontend_image }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          {
+            echo '## P-Project deployment'
+            echo "- Event: $EVENT (workflow_dispatch = rollback)"
+            echo "- Build: $BUILD_RESULT"
+            echo "- Deploy: $DEPLOY_RESULT"
+            echo "- API image: $API_IMAGE"
+            echo "- Frontend image: $FRONTEND_IMAGE"
+          } >> "$GITHUB_STEP_SUMMARY"
