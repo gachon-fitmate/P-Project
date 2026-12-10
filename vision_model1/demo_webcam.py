@@ -3,6 +3,7 @@
     python demo_webcam.py                              # 기본 카메라
     python demo_webcam.py --source 1                   # 다른 카메라
     python demo_webcam.py --save-raw data/raw/01_top   # 저장된 원본을 학습 데이터 폴더에 모으기
+    python demo_webcam.py --collect top                # 상의를 여러 벌 이어서 찍어 학습 데이터로 모으기
     python demo_webcam.py --llm                        # 촬영이 끝나면 LLM으로 속성 추출
     python demo_webcam.py --llm-backend ollama         # 속성 추출을 이 PC의 소형 모델로
     python demo_webcam.py --db                         # 촬영이 끝나면 팀 DB에 등록
@@ -25,6 +26,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from vision import config
+from vision.dataset import next_garment
 from vision.pipeline import Pipeline
 from vision.session import RegistrationSession
 
@@ -110,8 +112,13 @@ def print_attributes(attrs):
 
 
 def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, use_llm=False,
-        use_db=False, guide=config.GUIDE_BOX, llm_backend=config.LLM_BACKEND, category_by=None):
-    """등록을 한 번 이상 진행하고, 마지막 세션을 돌려준다."""
+        use_db=False, guide=config.GUIDE_BOX, llm_backend=config.LLM_BACKEND, category_by=None,
+        collect=None):
+    """등록을 한 번 이상 진행하고, 마지막 세션을 돌려준다.
+
+    collect 에 종류를 주면 학습 데이터 수집으로 동작한다. 옷 한 벌마다 data/raw 와 data/crops 아래에
+    <번호>_<종류> 폴더를 새로 만들어 원본과 크롭을 남긴다.
+    """
     db_client = None
     if use_db:
         # 접속 값이 빠졌으면 촬영을 다 마친 뒤가 아니라 시작할 때 알 수 있게 먼저 연결한다
@@ -138,6 +145,7 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
     font = small_font = None
     last_message = None
     category = None   # 화면에 보여 줄 종류. 분류 모델의 답으로 시작해 LLM을 쓰면 LLM의 답으로 바뀐다
+    garment = None    # 수집 중인 옷의 폴더 이름. 옷이 바뀌면 다시 정한다
 
     while True:
         ok, frame = cap.read()
@@ -153,7 +161,13 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
             state = dataclasses.replace(state, message=IDLE_MESSAGE)
 
         if len(session.results) > saved_before:
-            session.save_latest(save_raw, save_crop)
+            if collect:
+                # 첫 장이 찍힐 때 번호를 정한다. 시작만 하고 그만둔 옷의 빈 폴더가 남지 않는다
+                garment = garment or next_garment(collect)
+                session.save_latest(config.RAW_DIR / garment, config.CROP_DIR / garment)
+                print(f"[수집] {garment} 저장 ({len(session.results)}/{len(session.views)})")
+            else:
+                session.save_latest(save_raw, save_crop)
 
         if state.message != last_message:
             print(f"[{state.status}] {state.message}")
@@ -161,6 +175,7 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
         if state.status == "done" and len(session.results) > saved_before:
             summary = "저장된 방향: " + ", ".join(config.KOREAN[v] for v in state.captured)
             category = session.category
+            attrs = None   # LLM이 추출한 속성. 추출에 실패하면 비어 있는 채로 등록한다
             if category:
                 summary += f" / 종류: {config.KOREAN[category]}"
             print(summary)
@@ -193,7 +208,9 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
             if use_db and session.done:
                 show_waiting("DB에 등록하는 중입니다")
                 try:
-                    row = db.register_garment(session.results, client=db_client, category=category)
+                    row = db.register_garment(session.results, client=db_client, category=category,
+                                              attributes=attrs,
+                                              model=config.LLM_BACKENDS[llm_backend]["model"])
                     print(f"[db] 등록 완료: {row['name']} (id {row['id']})")
                 except Exception as e:
                     print(f"[db] 등록 실패: {e}")
@@ -205,10 +222,10 @@ def run(source=0, weight_dir=config.WEIGHT_DIR, save_raw=None, save_crop=None, u
         if key == ord("q"):
             break
         if key == ord("r"):
-            session = RegistrationSession(pipeline, guide=guide)
+            session, garment = RegistrationSession(pipeline, guide=guide), None
         if key == ord(" "):
             if session.done:
-                session = RegistrationSession(pipeline, guide=guide)
+                session, garment = RegistrationSession(pipeline, guide=guide), None
             if not session.started:
                 session.start()
 
@@ -226,7 +243,10 @@ def main():
     p.add_argument("--weights", default=str(config.WEIGHT_DIR))
     p.add_argument("--save-raw", default=None,
                    help="저장된 원본 프레임을 <폴더>/<방향>/ 아래에 남긴다. 예) data/raw/01_top")
-    p.add_argument("--save-crop", default=None, help="크롭된 이미지를 남길 폴더")
+    p.add_argument("--save-crop", default=None, help="크롭된 이미지를 <폴더>/<방향>/ 아래에 남긴다")
+    p.add_argument("--collect", choices=config.CATEGORIES, default=None,
+                   help="학습 데이터 수집. 옷마다 data/raw, data/crops 아래에 <번호>_<종류> 폴더를 새로 만들어 "
+                        "원본과 크롭을 남긴다. 스페이스로 다음 옷으로 넘어간다")
     p.add_argument("--llm", action="store_true", help="촬영이 끝나면 LLM으로 속성을 추출한다")
     p.add_argument("--llm-backend", choices=list(config.LLM_BACKENDS), default=None,
                    help="속성 추출에 쓸 LLM. 주면 --llm 도 켜진다 (기본: config.LLM_BACKEND)")
@@ -241,7 +261,8 @@ def main():
     run(source, args.weights, args.save_raw, args.save_crop,
         use_llm=args.llm or args.llm_backend is not None or args.category is not None, use_db=args.db,
         guide=None if args.no_guide else config.GUIDE_BOX,
-        llm_backend=args.llm_backend or config.LLM_BACKEND, category_by=args.category)
+        llm_backend=args.llm_backend or config.LLM_BACKEND, category_by=args.category,
+        collect=args.collect)
 
 
 if __name__ == "__main__":

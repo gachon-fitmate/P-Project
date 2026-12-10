@@ -1,15 +1,13 @@
 """분류 모델 학습.
 
     # 공개 데이터로 종류 분류 학습 (촬영 데이터가 없어도 된다)
-    python -m vision.train --task category --extra data/public
+    python -m vision.train --task category --extra data/public --out out/weights
 
-    # 촬영 데이터로 이어서 학습
-    python -m vision.train --task category --init weights/category.pt --lr 1e-4
+    # 촬영 데이터로 이어서 학습. 시작점은 늘 공개 데이터로만 학습한 모델이다
+    python -m vision.train --task category --init weights/category_public.pt --lr 1e-4 --out out/weights
 
-    # 방향 확인 모델 (촬영 데이터 필요)
-    python -m vision.train --task view
-
-검증 정확도가 가장 높았던 에폭의 가중치를 weights/<task>.pt 로 저장한다.
+검증 정확도가 가장 높았던 에폭의 가중치를 <out>/<task>.pt 로 저장한다. --out 을 주지 않으면
+weights/ 에 바로 쓰므로 등록에 쓰는 모델을 덮어쓴다.
 """
 
 import argparse
