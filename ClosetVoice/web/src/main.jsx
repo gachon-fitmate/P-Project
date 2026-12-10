@@ -4,9 +4,10 @@ import {readOutfitResponse} from './api';
 import {useVoice} from './useVoice';
 import {quick} from './voice';
 import {alikeOf,ClosetMap,DemoDoor,demoMove,fetchDemo,fetchStrangers,Inbox,lightUp,Register,sayKnown,startRegistering} from './service';
+import {Standby,useStandby} from './standby';
 import './style.css';
 
-const labels={top:'상의',bottom:'하의',outer:'외투',closet:'옷장 칸',inbox:'확인할 옷',register:'옷 등록',recommend:'추천 받기'},categories=['top','bottom','outer'];
+const labels={top:'상의',bottom:'하의',outer:'외투',recommend:'추천 받기',register:'옷 등록',closet:'옷장 칸',inbox:'확인할 옷'},categories=['top','bottom','outer'];
 const stages={review:'코디 요청 확인',weather:'날씨 조회',plan:'어울리는 옷 찾기'};
 const statusLabels={pending:'대기',running:'진행 중…',completed:'완료',error:'실패',stopped:'중단'};
 // storage_location: 칸 번호면 옷장 안, 비어 있으면 옷장 밖
@@ -19,18 +20,36 @@ async function fetchClothes(signal){const response=await fetch('/api/clothes',{s
 function Photo({item}){
  const [failed,setFailed]=useState(false);
  useEffect(()=>setFailed(false),[item.photo_url]);
- return item.photo_url&&!failed?<img src={item.photo_url} alt={titleOf(item)} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<span>{failed?'사진을 불러올 수 없습니다':'사진 없음'}</span>;
+ return item.photo_url&&!failed?<img src={item.photo_url} alt={titleOf(item)} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<span>{failed?'새로고침하면 사진이 다시 보여요':'사진 없음'}</span>;
 }
+// DB 이름(top-1210-01 같은 코드)은 사용자에게 보이지 않는다. 종류를 모를 때만 색을 덧붙인다
+const extraOf=item=>[item.clothing_type?null:item.color,item.material].filter(Boolean).join(' · ');
 function Card({item,selected,onSelect,busy,number,place}){
  return <article className={'card'+(selected?' selected':'')}>
   {onSelect?<button className="image" disabled={busy} aria-label={`${titleOf(item)} 선택`} aria-pressed={selected} onClick={()=>onSelect(item)}><Photo item={item}/></button>:<div className="image"><Photo item={item}/></div>}
   <div className="info"><span className="eyebrow">{labels[item.category]}</span><h3>{number&&`${number}번 `}{titleOf(item)}</h3>
-   <div className="detail">{[item.clothing_type?item.name:item.color,item.material].filter(Boolean).join(' · ')}</div>
+   {extraOf(item)&&<div className="detail">{extraOf(item)}</div>}
    {selected&&<div className="badge">선택한 옷</div>}
-   {number&&Number.isFinite(item.similarity)&&<div className="score">유사도 {(item.similarity*100).toFixed(1)}%</div>}
    {(place||'storage_location' in item)&&<div className={place?'place':'detail'}>{place||placeOf(item.storage_location)}</div>}
   </div>
  </article>;
+}
+// 별점은 추천 서버에 저장하는 곳이 생기면 켠다(VITE_RATING=on)
+const RATING=import.meta.env.VITE_RATING==='on';
+function Rating({outfit}){
+ const [stars,setStars]=useState(0),[state,setState]=useState('');
+ async function send(selected){
+  setState('saving');
+  try{
+   const response=await fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({outfit_id:outfit,rating:stars||null,selected})});
+   setState(response.ok?'saved':'failed');
+  }catch{setState('failed');}
+ }
+ return <div className="rating"><span>이 코디는 어땠나요?</span>
+  <div role="radiogroup" aria-label="별점">{[1,2,3,4,5].map(n=><button key={n} role="radio" aria-checked={stars===n} aria-label={`${n}점`} className={n<=stars?'on':''} disabled={state==='saving'||state==='saved'} onClick={()=>setStars(n)}>★</button>)}</div>
+  <button className="primary" disabled={state==='saving'||state==='saved'} onClick={()=>send(true)}>이 코디로 입을게요</button>
+  {state==='saved'&&<p role="status">고마워요. 다음 추천에 반영할게요.</p>}{state==='failed'&&<p role="alert">지금은 평가를 저장할 수 없어요.</p>}
+ </div>;
 }
 const phases={off:'꺼짐',idle:'"헤이 핏메이트"라고 불러 주세요',listening:'듣고 있어요',busy:'생각하고 있어요',speaking:'대답하고 있어요',live:'대화하고 있어요'};
 function VoiceBar({voice}){
@@ -39,7 +58,7 @@ function VoiceBar({voice}){
   <button className="orb" aria-label="말하기" disabled={!supported||['off','listening','live'].includes(phase)} onClick={talk}/>
   <div className="voice-text"><strong>{supported?phases[phase]:'이 브라우저에서는 마이크를 쓸 수 없습니다. 크롬에서 https 주소로 열어 주세요.'}</strong>
    {heard&&phase!=='off'&&<p className="heard">{heard}</p>}{reply&&<p className="reply">{reply}</p>}{problem&&<p role="alert">{problem}</p>}</div>
-  {supported&&realtime!==null&&<label className="realtime"><input type="checkbox" checked={realtime} onChange={event=>choose(event.target.checked)}/> 실시간 대화(시험판)</label>}
+  {supported&&realtime!==null&&<label className="realtime"><input type="checkbox" checked={realtime} onChange={event=>choose(event.target.checked)}/> 실시간 대화</label>}
   {supported&&(phase==='off'?<button className="primary" onClick={()=>start()}>음성 켜기</button>:<button onClick={stop}>음성 끄기</button>)}
  </section>;
 }
@@ -247,9 +266,10 @@ export function App(){
   return done;
  }
  const voice=useVoice(assist);
+ const standby=useStandby({phase:voice.phase,busy:busy||view==='register'});
  return <div className="app-shell">
-  <aside className="sidebar"><a className="brand" href="#" onClick={event=>{event.preventDefault();navigate('top');}}>W<span>WARDROBE<small>나의 일상, 나의 옷장</small></span></a>
-   <div className="nav-label">내 옷장</div><nav aria-label="주 메뉴">{Object.entries(labels).map(([key,label])=><button key={key} aria-current={view===key?'page':undefined} onClick={()=>navigate(key)}><span>{label}</span>{key==='inbox'&&strangers?.length>0&&<small className="unread">{strangers.length}</small>}{categories.includes(key)&&<small>{clothes.filter(item=>item.category===key).length}</small>}{key==='recommend'&&busy&&<small>진행 중</small>}</button>)}</nav>
+  <aside className="sidebar"><a className="brand" href="#" onClick={event=>{event.preventDefault();navigate('top');}}>F<span>Fitmate<small>나의 일상, 나의 옷장</small></span></a>
+   <div className="nav-label">내 옷장</div><nav aria-label="주 메뉴">{Object.entries(labels).map(([key,label])=><React.Fragment key={key}>{key==='register'&&<div className="nav-label">옷장 관리</div>}<button aria-current={view===key?'page':undefined} onClick={()=>navigate(key)}><span>{label}</span>{key==='inbox'&&strangers?.length>0&&<small className="unread">{strangers.length}</small>}{categories.includes(key)&&<small>{clothes.filter(item=>item.category===key).length}</small>}{key==='recommend'&&busy&&<small>진행 중</small>}</button></React.Fragment>)}</nav>
    <div className="sidebar-note">가지고 있는 옷으로<br/>오늘의 새로운 조합을.</div>
   </aside>
   <main><div className="topline">MY PERSONAL WARDROBE <span>나만의 스타일 기록</span></div>
@@ -274,14 +294,14 @@ export function App(){
     <p className="result-status" role="status" aria-live="polite">{message}</p>
     {progress&&<ol className="progress" aria-label="코디 추천 진행 상황">{Object.entries(stages).map(([key,label])=><li key={key} data-status={progress[key]||'pending'}><span>{progress[key]==='completed'?'✓':progress[key]==='running'?'●':'○'} {label}</span><small>{statusLabels[progress[key]||'pending']}</small></li>)}</ol>}
     <div aria-busy={busy}>{result&&<>
-     <section className="criteria"><h2>AI가 생성한 유사도 검색 기준</h2><p>{result.plan.reason}</p><dl>{categories.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{fixed?.category===key?'직접 선택한 옷을 사용해 유사도 검색을 하지 않았습니다.':result.plan[key]?[result.plan[key].clothing_type,result.plan[key].style,...result.plan[key].details].join('. '):'이번 코디에서는 검색하지 않았습니다.'}</dd></div>)}</dl></section>
+     <section className="criteria"><h2>추천 이유</h2><p>{result.plan.reason}</p><details><summary>AI가 옷장에서 찾은 조건</summary><dl>{categories.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{fixed?.category===key?'직접 선택한 옷을 사용해 유사도 검색을 하지 않았습니다.':result.plan[key]?[result.plan[key].clothing_type,result.plan[key].style,...result.plan[key].details].join('. '):'이번 코디에서는 검색하지 않았습니다.'}</dd></div>)}</dl></details></section>
      {groups.map(key=><section className="outfit" id={`pick-${key}`} key={key}><h2>{labels[key]} 고르기</h2><div className="match-grid">{result.matches[key].map((item,index)=><Card key={item.id} item={item} number={index+1} selected={chosen[key]?.id===item.id} onSelect={()=>choose({[key]:item})}/>)}</div></section>)}
-     {groups.length>0&&groups.every(key=>chosen[key])&&<section className="outfit" id="pick-done" aria-label="오늘의 코디"><h2>오늘의 코디</h2>{lit&&<p>옷이 있는 칸에 불을 켰습니다.</p>}<div className="match-grid">{categories.filter(key=>chosen[key]).map(key=><Card key={key} item={chosen[key]} place={places?places.error||placeOf(places[chosen[key].id]):'위치 확인 중…'}/>)}</div></section>}
+     {groups.length>0&&groups.every(key=>chosen[key])&&<section className="outfit" id="pick-done" aria-label="오늘의 코디"><h2>오늘의 코디</h2>{lit&&<p>옷이 있는 칸에 불을 켰습니다.</p>}<div className="match-grid">{categories.filter(key=>chosen[key]).map(key=><Card key={key} item={chosen[key]} place={places?places.error||placeOf(places[chosen[key].id]):'위치 확인 중…'}/>)}</div>{RATING&&<Rating key={result.recommendation_id||message} outfit={result.recommendation_id}/>}</section>}
     </>}</div>
    </section>
-   <footer>사진 링크는 10분간 유효합니다. 사진이 만료되면 옷장을 새로고침해 주세요.</footer>
   </main>
   <VoiceBar voice={voice}/>
+  <Standby mode={standby.mode} onWake={standby.wake} onOpen={standby.open}/>
  </div>;
 }
 if(document.getElementById('root'))createRoot(document.getElementById('root')).render(<App/>);

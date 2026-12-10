@@ -25,7 +25,7 @@ test('sidebar filters categories and carries selected clothing into recommendati
  await user.click(screen.getByRole('button',{name:'이 옷으로 추천 받기'}));
  await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
  await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
- await screen.findByText('유사도 87.6%');
+ await screen.findByText('하의 고르기');
  expect(screen.getByText('단정한 검정 바지. 기본. 면')).toBeTruthy();
  const call=fetch.mock.calls.find(([url])=>url==='/api/picks');
  expect(JSON.parse(call[1].body).selected_clothing_id).toBe('top-1');
@@ -36,7 +36,7 @@ test('sidebar filters categories and carries selected clothing into recommendati
  expect(within(outfit).getByText('옷장 밖')).toBeTruthy();          // storage_location 이 null 인 하의
  await user.click(screen.getByRole('button',{name:'상의 1'}));
  await user.click(screen.getByRole('button',{name:'추천 받기'}));
- expect(screen.getByText('유사도 87.6%')).toBeTruthy();
+ expect(screen.getByText('하의 고르기')).toBeTruthy();   // 메뉴를 오가도 추천 결과가 남아 있다
 });
 test('stream progress is visible before final result, clarification recovers form',async()=>{
  let release;
