@@ -1,7 +1,7 @@
 """등록 사진을 탐지 → 크롭 → 분류 순서로 처리한다.
 
     # 촬영 원본을 학습용 크롭으로 변환
-    python -m vision.pipeline crop --src data/raw --dst data/crops
+    python -m vision.pipeline crop --src data/raw --dst out/crops
 
     # 폰으로 찍은 사진을 학습 데이터로 가져오기 (원본 정리 + 크롭)
     python -m vision.pipeline add 사진폴더

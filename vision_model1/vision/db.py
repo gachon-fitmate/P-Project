@@ -92,7 +92,8 @@ def build_record(payload, size, category, name, user_id):
 def analysis_fields(attributes, digest, model):
     """LLM이 추출한 속성을 표의 분석 칸에 맞춰 옮긴다.
 
-    DB 쪽 분석 단계(DataBase/Scripts/analyze_clothes.py)가 채우는 칸과 같은 칸을 같은 형식으로 채운다.
+    DB 쪽 분석 단계(DataBase/Scripts/analyze_clothes.py)가 채우는 칸과 같은 칸을 채운다.
+    attributes 안의 항목은 분석 단계의 것이 아니라 속성 표(config.ATTRIBUTES)의 항목이다.
     분석 단계는 상태가 completed 이고 분석한 사진의 해시가 저장된 사진과 같으면 그 옷을 건너뛰므로,
     등록할 때 이미 속성을 추출한 옷에 LLM을 한 번 더 부르지 않게 된다.
     extracted_by 는 등록 단계에서 채운 줄을 분석 단계가 채운 줄과 구분하려고 남긴다.
