@@ -2,6 +2,7 @@
 registered (its garment key), unregistered (U1, U2, ...) or unsure (also Un, with candidates; resolve() settles it later).
 The same garment twice is two objects: the one that can make the move (inside -> out) made it, and when none can, it is
 another one ("twin"; "odd", because a missed move looks the same. resolve() joins it to the first).
+An unregistered or unsure garment is followed only while it is in the closet: once out it is forgotten, and a new U if it comes back.
 out/track.jsonl only ever grows; the state is replayed from it, so a wrong call can be corrected afterwards.
 The inside camera (not ours) reads the same file: "start"/"end" are epoch seconds of the same clock, "from"/"to" local time."""
 import json, time
@@ -74,12 +75,18 @@ class Track:
                 s[j] = g
         return s
 
-    def closet(self):
-        """everything a garment at the door is compared with: the registered photos, how a registered garment looked at the door
+    def gone(self, at):
+        """the unregistered and unsure ones that had left by `at`: nobody follows them any more"""
+        return {k for k, s in self.items().items() if s["kind"] != REGISTERED and not s["inside"] and at - self.last(k) >= AGAIN}
+
+    def closet(self, at=float("inf")):
+        """everything a garment at the door at time `at` is compared with: the registered photos, how a registered garment looked at the door
         the last time it was surely seen (cut-out photos and crops in the hand are far apart: door test 88% -> 98% right),
-        and how the unregistered ones looked passing the door the first time"""
-        v = dict(self.registered)
+        and how the unregistered ones in the closet looked passing the door the first time"""
+        v, gone = dict(self.registered), self.gone(at)
         for e in self.moves():
+            if e["item"] in gone:
+                continue
             k = e["item"] + DOOR if e["item"] in self.registered and not e["odd"] else e["item"]
             if (k.endswith(DOOR) or k not in v) and (self.out / e["frames"]).exists():  # a guess never becomes a registered look
                 with np.load(self.out / e["frames"]) as z:
@@ -89,8 +96,9 @@ class Track:
     def move(self, action, frames, start, end, crop=None):
         """a garment went "in" or "out" between start and end; frames: embeddings of how it looked [(frames, dim) per model]"""
         assert action in ("in", "out") and end >= start, (action, start, end)
-        now, same, twin, odd, cands, compare = self.items(), self.same(), None, False, [], []
-        for seen in (self.registered, self.closet()):  # the photos first: what passed the door before was seen less well
+        gone, seen_all = self.gone(start), self.closet(start)
+        now, same, twin, odd, cands, compare = {k: s for k, s in self.items().items() if k not in gone}, self.same(), None, False, [], []
+        for seen in (self.registered, seen_all):  # the photos first: what passed the door before was seen less well
             key, p, alike = self.decide(frames, seen, same)
             key, alike = key and key.removesuffix(DOOR), list(dict.fromkeys(k.removesuffix(DOOR) for k in alike))
             compare.append({"against": "photos" if seen is self.registered else "photos+door", "best": key, "p": round(float(p), 3), "alike": alike})
@@ -103,6 +111,10 @@ class Track:
             if last and last["action"] == action and start - last["end"] < AGAIN:
                 return None
             can = [k for k in group if now[k]["inside"] == (action == "out")]
+            if not can and action == "out":  # a registered garment that is not in there leaves: the unregistered one that looked like this was it
+                u = {k: v for k, v in seen_all.items() if k in now and now[k]["kind"] != REGISTERED and now[k]["inside"]}
+                k, q, _ = self.decide(frames, u, {}) if u else (None, 0., [])
+                can = [k] if k is not None and q > .5 - self.margin else []
             if can:
                 item, kind = can[0], now[can[0]]["kind"]
                 cands = next((e["candidates"] for e in self.moves()[::-1] if e["item"] == item), []) if kind == UNSURE else []
@@ -145,7 +157,7 @@ class Track:
                 last[e["item"]] = e
         best, maybe = {}, []
         for item, e in first.items() if keys else ():
-            if last[item]["end"] < since or not (self.out / e["frames"]).exists():
+            if last[item]["end"] < since or last[item]["action"] == "out" or not (self.out / e["frames"]).exists():
                 continue
             with np.load(self.out / e["frames"]) as z:
                 q = [z[n] for n in z.files]
@@ -219,6 +231,14 @@ if __name__ == "__main__":
         e = t.move("in", [(.3 * shirt + .954 * base[6])[None]], 10, 11)  # ...but near how it looked at the door
         assert (e["item"], e["kind"]) == ("shirt", REGISTERED) and t.items()["shirt"]["inside"], e
         assert new({"shirt": [shirt[None]]}, Path(d) / "door2").move("in", [(.3 * shirt + .954 * base[6])[None]], 1, 2)["kind"] != REGISTERED
+        t = new(dict(reg), Path(d) / "forget")                     # out: followed no more
+        assert t.move("in", like(scarf, .97), 1, 2)["item"] == "U1" and t.move("out", like(scarf, .97), 10, 11)["item"] == "U1"
+        assert t.move("out", like(scarf, .97), 12, 12.5) is None   # still the same move
+        assert t.move("in", like(scarf, .97), 20, 21)["item"] == "U2" and [k for k, s in t.items().items() if s["inside"]] == ["shirt", "coat", "U2"]
+        t = Track(dict(reg), Path(d) / "wrong", decide, .1, inside={"shirt": False})  # the shirt goes in, badly seen: U1...
+        assert t.move("in", [(.35 * shirt + .937 * base[6])[None]], 1, 2)["item"] == "U1"
+        e = t.move("out", [(.75 * shirt + .661 * base[6])[None]], 10, 11)  # ...and leaves well seen: that was U1, not one more shirt
+        assert (e["item"], e["twin"]) == ("U1", None) and not t.items()["U1"]["inside"] and not t.items()["shirt"]["inside"], e
         t = Track({"shirt": [shirt[None]], "coat": [coat[None]]}, Path(d) / "db", decide, .1, inside={"shirt": False})  # DB: shirt is out
         assert not t.items()["shirt"]["inside"] and t.items()["coat"]["inside"]
         e = t.move("in", like(shirt, .95), 1, 2)                   # put in: the shirt itself, not a second one

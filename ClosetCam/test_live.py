@@ -144,6 +144,26 @@ def test_late():
             said([(back, {"slot": 5, "t": back["end"], "state": "with_clothes"})], [])
             assert wrote == [("place", "hat", 5)], wrote
             assert live.slot_of(d, "hat") == 5 and live.slot_of(d, "nobody") is None
+            # registered from the site's list hours after it was carried in: too late for recheck, but the site says which it was
+            wrote.clear()
+            old = t.move("in", [b[5][None]], live.time.time() - 9000, live.time.time() - 8999, crop="track/o.jpg")
+            live.paired(d, t.real)([(old, {"slot": 7, "t": old["end"], "state": "with_clothes"})], [])
+            wrote.clear()
+            (Path(d) / "claims.jsonl").write_text(json.dumps({"garment": old["item"], "db_id": "id-coat"}) + "\n", encoding="utf-8")
+            assert live.refresh(t) == (set(), set()) and t.real(old["item"]) == old["item"]  # not in the DB list yet: waits
+            reg["coat"] = [b[5][None]]
+            assert live.refresh(t) == ({"coat"}, set()) and t.real(old["item"]) == "coat"
+            assert wrote == [("push", "coat", "in"), ("place", "coat", 7)], wrote
+            assert live.refresh(t) == (set(), set()) and len(wrote) == 2  # once
+            # a garment registered long ago, carried in and not recognized: the user says in the site's list which one it is
+            wrong = t.move("in", [(.2 * b[0] + .98 * b[6])[None]], live.time.time() - 50, live.time.time() - 49, crop="track/w.jpg")
+            assert wrong["item"].startswith("U") and not t.items()["shirt"]["inside"], wrong
+            live.paired(d, t.real)([(wrong, {"slot": 2, "t": wrong["end"], "state": "with_clothes"})], [])
+            wrote.clear()
+            with (Path(d) / "claims.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"garment": wrong["item"], "db_id": "id-shirt"}) + "\n")
+            assert live.refresh(t) == (set(), set()) and t.items()["shirt"]["inside"] and wrong["item"] not in t.items()
+            assert wrote == [("push", "shirt", "in"), ("place", "shirt", 2)], wrote
     finally:
         (live.db.on, live.db.pull, live.db.push, live.db.place, live.db.ids, live.registered, live.inside, live.match.twins,
          live.EVENTS) = keep
