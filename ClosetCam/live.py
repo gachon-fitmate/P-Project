@@ -207,7 +207,7 @@ def garments(cid=None):
 
 
 def inside(cid=None):
-    """{key: in the closet} where the team DB's garments start (its is_available); the others start in the closet"""
+    """{key: in the closet} where the team DB's garments start (its storage_location); the others start in the closet"""
     g, i = garments(cid), db.ids()
     return {k: v for k, v in db.inside().items() if g.get(k) == db.CACHE / i[k]}  # not a local garment of the same name
 
@@ -521,9 +521,10 @@ def rail(out, look=None):
     return seen
 
 
-def paired(out, real=lambda item: item):
+def paired(out, real=lambda item: item, last=lambda item: None):
     """-> said(done, gone): prints pair.Pair's results, keeps them in <out>/pairs.jsonl, a hung DB garment's slot -> the DB.
-    real: Track.real, for a U settled as a garment registered later (recheck) before its pairing came"""
+    real: Track.real, for a U settled as a garment registered later (recheck) before its pairing came. last: Track.last, the
+    end of the garment's newest move: taken out again before this 입고 was paired, its slot must not go over the 출고's null"""
     word = {"in": "입고", "out": "출고"}
 
     def said(done, gone):
@@ -537,7 +538,7 @@ def paired(out, real=lambda item: item):
                 print(f"짝 없음: {word[m['action']]} · {m['item']} ({'옷이 걸린' if m['action'] == 'in' else '옷이 빠진'} 칸 없음)", flush=True)
             v = {"time": stamp(ref), "action": m["action"], "result": m.get("kind"), "garment": m["item"], "crop": m["crop"],
                  "slot": h and h["slot"], "hanger_time": h and stamp(h["t"]), "hanger_state": h and h["state"], "db": []}
-            if h and m["action"] == "in" and db.on():
+            if h and m["action"] == "in" and last(m["item"]) in (None, m["end"]) and db.on():
                 try:
                     v["db"] = db.place(m["item"], h["slot"])
                 except Exception as x:  # it is in pairs.jsonl anyway
@@ -627,7 +628,7 @@ def run(frames, side, cid=None, size=640, window=True, out=OUT, wait=False, clos
     mine = registered(cid, reg_bg) if closet is None else closet
     t = Track(mine, out, match.decide, match.MARGIN, match.twins(mine), inside(cid) if closet is None else None)
     print(f"등록된 옷 {len(t.registered)}벌. 시작합니다.", flush=True)
-    hang, said, quit_ = (pair.Pair(), paired(out, t.real), threading.Event()) if incam else (None, None, None)
+    hang, said, quit_ = (pair.Pair(), paired(out, t.real, t.last), threading.Event()) if incam else (None, None, None)
     busy = threading.Lock()  # Track is changed by the judging thread and by the DB check between moves
     ev, still, todo, lines = Events(side), Still(), queue.Queue(), [f"등록 {len(t.registered)}벌 · 옷장은 {'오른쪽' if side == 'right' else '왼쪽'} · q: 종료"]
 

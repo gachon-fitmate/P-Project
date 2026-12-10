@@ -6,9 +6,9 @@ from urllib.parse import parse_qs, urlparse
 import db
 
 ROWS = [{"id": "11111111-aaaa", "user_id": "u1", "name": "셔츠", "image_bucket": "b", "image_path": "u1/1/x.jpg", "image_sha256": "s1",
-         "is_available": False, "location_verified_at": None},
+         "is_available": False, "storage_location": None, "location_verified_at": None},
         {"id": "22222222-bbbb", "user_id": "u1", "name": "셔츠", "image_bucket": "b", "image_path": "u1/2/y.png", "image_sha256": "s2",
-         "is_available": False, "location_verified_at": None}]
+         "is_available": False, "storage_location": None, "location_verified_at": None}]
 seen = []
 
 
@@ -52,14 +52,18 @@ def test_db():
         (g["셔츠"] / "back.jpg").write_bytes(b"by hand")
         db.pull()  # photos unchanged: not fetched again; the hand-added photo stays
         assert len(seen) == n and (g["셔츠"] / "back.jpg").exists()
-        assert db.inside() == {"셔츠": False, "셔츠·2222": False}  # is_available false: they start outside the closet
+        assert db.inside() == {"셔츠": False, "셔츠·2222": False}  # no slot: they start outside the closet
         e = {"item": "셔츠·2222", "action": "in", "start": 1e9, "end": 1e9 + 2, "p": .9, "crop": "track/a.jpg"}
-        assert db.push(e) == ["is_available", "location_verified_at"]
-        assert db.inside() == {"셔츠": False, "셔츠·2222": True}  # the cache follows the push (no pull needed after a restart)
+        assert db.push(e) == ["location_verified_at"] and "storage_location" not in seen[-1][2]  # 입고: the slot comes with place()
         _, i, body = seen[-1]
-        assert i == ["eq.22222222-bbbb"] and body["is_available"] is True and body["location_verified_at"].startswith("2001-09-09T")
+        assert i == ["eq.22222222-bbbb"] and "is_available" not in body and body["location_verified_at"].startswith("2001-09-09T")
         local = json.loads(db.LOCAL.read_text(encoding="utf-8"))
         assert local["id"] == "22222222-bbbb" and local["last_action"] == "in" and local["match_p"] == .9 and "is_available" not in local
+        assert db.place("셔츠·2222", 3) == ["storage_location"] and seen[-1][2] == {"storage_location": "3"}
+        assert db.inside() == {"셔츠": False, "셔츠·2222": True}  # the cache follows the write (no pull needed after a restart)
+        assert db.push({**e, "action": "out"}) == ["location_verified_at", "storage_location"]  # 출고: null
+        assert seen[-1][2]["storage_location"] is None and "is_available" not in seen[-1][2]
+        assert db.inside() == {"셔츠": False, "셔츠·2222": False}
         assert db.push({**e, "item": "U3"}) == []  # unregistered: no row
         ROWS.pop()
         db.pull()  # gone from the DB: gone here
