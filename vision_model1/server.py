@@ -172,7 +172,7 @@ def create_app(pipeline, guide=config.GUIDE_BOX, use_llm=False, llm_backend=conf
                 result["registered"] = row["name"]
             except Exception as e:
                 print(f"[db] 등록 실패: {e}")
-                result["errors"].append("옷장에 등록하지 못했습니다")
+                result["errors"].append("옷장에 등록하지 못했습니다. 옷장에 넣기 전에 다시 등록해 주세요")
 
         # 사진은 LLM이 앞뒤를 바로잡은 뒤의 순서로 보낸다
         result["photos"] = [[config.KOREAN[r.view], thumbnail(r.image)] for r in session.results]
