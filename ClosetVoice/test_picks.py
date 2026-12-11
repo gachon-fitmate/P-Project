@@ -9,6 +9,7 @@ from uuid import uuid4
 os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
 os.environ["LANGSMITH_TRACING"] = "false"
 
+from ClosetVoice import api
 from ClosetVoice.api import Handler, load_clothes
 from ClosetVoice.picks import recommend
 from DataBase import ui
@@ -76,6 +77,7 @@ class PicksTests(unittest.TestCase):
         rows = [
             {"id": i, "name": f"top-{i}", "image_bucket": "b", "image_path": f"{i}.png"}
             | {"attributes": {"clothing_type": "셔츠"} if i else None}
+            | {"storage_location": [None, "3", "32번 칸"][i]}
             for i in range(3)
         ]
         db = Mock()
@@ -97,6 +99,36 @@ class PicksTests(unittest.TestCase):
         sign.assert_called_once()
         self.assertEqual([item["photo_url"] for item in clothes], ["zero", None, "two"])
         self.assertEqual([item["clothing_type"] for item in clothes], [None, "셔츠", "셔츠"])
+        self.assertEqual([item["storage_location"] for item in clothes], [None, "3", "32"])
+
+    def test_each_request_opens_only_its_own_closet(self):
+        main, mine = uuid4(), uuid4()
+        handler = object.__new__(Handler)
+        handler.headers = {"Host": "localhost:8501"}
+        with (
+            patch("DataBase.ui.get_supabase_client"),
+            patch.dict(os.environ, {"IMPORT_USER_ID": str(main)}),
+        ):
+            for closet, owner in ((str(mine), mine), (None, main)):
+                handler.headers["X-Closet"] = closet
+                self.assertTrue(handler._validate_access())
+                self.assertEqual(ui.get_wardrobe_user().id, owner)
+            handler.headers["X-Closet"] = "남의 것"
+            with self.assertRaises(ValueError):
+                handler._validate_access()
+
+    def test_new_closets_have_no_login_and_an_hourly_limit(self):
+        with (
+            patch("ClosetVoice.api.get_supabase_client") as db,
+            patch("ClosetVoice.api._made", []),
+        ):
+            create = db.return_value.auth.admin.create_user
+            for _ in range(api.NEW_PER_HOUR):
+                self.assertEqual(api.new_closet(), create.return_value.user.id)
+            self.assertNotIn("password", create.call_args.args[0])
+            with self.assertRaises(RuntimeError):
+                api.new_closet()
+            self.assertEqual(create.call_count, api.NEW_PER_HOUR)
 
 
 if __name__ == "__main__":

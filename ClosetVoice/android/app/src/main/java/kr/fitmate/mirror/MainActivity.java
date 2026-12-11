@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
@@ -136,7 +137,7 @@ public class MainActivity extends Activity {
     }
 
     private Uri address() {
-        return Uri.parse(prefs.getString("url", ""));
+        return Uri.parse(prefs.getString("url", getString(R.string.closet_address))); // 직접 넣은 주소가 먼저
     }
 
     /** 우리 서버가 맞는가. 카메라·마이크와 인증서 예외는 여기에만 허락한다 */
@@ -165,7 +166,7 @@ public class MainActivity extends Activity {
         main.postDelayed(open, 5000);
     }
 
-    /** 처음 한 번 사이트 주소(?key= 포함)를 붙여 넣는다 */
+    /** 주소 없이 만든 앱이거나, 원래 옷장을 여는 태블릿이면 사이트 주소(?key= 포함)를 붙여 넣는다 */
     private void askAddress() {
         if (dialog != null && dialog.isShowing()) return;
         main.removeCallbacks(open);
@@ -179,7 +180,10 @@ public class MainActivity extends Activity {
                 .setCancelable(false)
                 .setPositiveButton("열기", (d, w) -> {
                     Uri uri = Uri.parse(box.getText().toString().trim());
-                    if ("https".equals(uri.getScheme()) && uri.getHost() != null) {
+                    if (uri.toString().isEmpty() && !getString(R.string.closet_address).isEmpty()) {
+                        prefs.edit().remove("url").remove("cert").apply(); // 앱에 든 주소로 되돌린다
+                        open();
+                    } else if ("https".equals(uri.getScheme()) && uri.getHost() != null) {
                         prefs.edit().putString("url", uri.toString()).remove("cert").apply();
                         open();
                     } else {
@@ -241,13 +245,15 @@ public class MainActivity extends Activity {
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             if (request.isForMainFrame()) {
-                fail(response.getStatusCode() == 403 ? "주소의 key 가 맞지 않습니다." : "옷장 서버 오류 " + response.getStatusCode());
+                fail(response.getStatusCode() == 403 ? "주소의 key 가 맞지 않습니다. 서버의 key 를 바꿨다면 앱을 새로 설치해야 합니다." : "옷장 서버 오류 " + response.getStatusCode());
             }
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (!failed && !BLANK.equals(url)) notice.setVisibility(View.GONE);
+            if (failed || BLANK.equals(url)) return;
+            notice.setVisibility(View.GONE);
+            CookieManager.getInstance().flush();
         }
 
         @Override
@@ -314,6 +320,7 @@ public class MainActivity extends Activity {
         main.removeCallbacks(open);
         voice.stop();
         web.loadUrl(BLANK);
+        CookieManager.getInstance().flush(); // 어느 옷장인지는 쿠키에만 있다. 갑자기 꺼져도 남게
         super.onStop();
     }
 

@@ -2,16 +2,45 @@
   GET  /api/clothes    원래와 같고 옷 종류(clothing_type)가 더 있다
   POST /api/picks      종류별 상위 3벌 (picks.py)
   POST /api/assistant  비서: 말한 문장 → 대답과 화면이 할 일 (assistant.py)
+  POST /closets        새 사용자(빈 옷장)를 만들어 {"id"} 를 준다. web/gate.js 만 부르고 바깥에는 이어 주지 않는다
+누구의 옷장인지는 gate.js 가 확인해서 적은 X-Closet 을 따른다. 없으면 .env 의 IMPORT_USER_ID.
 저장소 맨 위에서 uv run --locked python -m ClosetVoice.api (보통은 run.py 가 켠다)"""
 
 import json
 import logging
 import threading
+import time
+from contextvars import ContextVar
 from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from ClosetVoice import assistant, picks
 from DataBase import ui
 from DataBase.Scripts.clients import get_supabase_client
+
+CLOSET = ContextVar("closet", default=None)  # 요청마다 스레드가 달라 서로 섞이지 않는다
+main_user = ui.get_wardrobe_user
+NEW_PER_HOUR = 20  # 앱이 잘못 되풀이해도 팀 DB 에 사용자가 끝없이 생기지 않게
+_made, _making = [], threading.Lock()
+
+
+def get_wardrobe_user():
+    return ui.WardrobeUser(id=CLOSET.get()) if CLOSET.get() else main_user()
+
+
+def new_closet():
+    """로그인할 수 없는(비밀번호 없는) 사용자 하나. 옷은 이 id 로 저장된다"""
+    with _making:
+        _made[:] = [t for t in _made if time.monotonic() - t < 3600]
+        if len(_made) >= NEW_PER_HOUR:
+            raise RuntimeError(f"한 시간에 {NEW_PER_HOUR}개까지만 만듭니다")
+        _made.append(time.monotonic())
+    user = {
+        "email": f"closet-{uuid4().hex}@fitmate.invalid",
+        "email_confirm": True,
+        "app_metadata": {"made_by": "ClosetVoice"},
+    }
+    return get_supabase_client().auth.admin.create_user(user).user.id
 
 
 def load_clothes():
@@ -38,6 +67,11 @@ def load_clothes():
 
 
 class Handler(ui.WardrobeHandler):
+    def _validate_access(self, *, check_origin=False):  # 모든 주소가 맨 먼저 부른다
+        closet = self.headers.get("X-Closet")
+        CLOSET.set(UUID(closet) if closet else None)
+        return super()._validate_access(check_origin=check_origin)
+
     def do_POST(self):
         path = urlsplit(self.path).path
         if path == "/api/assistant":
@@ -46,8 +80,19 @@ class Handler(ui.WardrobeHandler):
         elif path == "/api/picks":  # 검사·진행 상황·오류 처리는 /api/outfit 것을 그대로 쓴다
             self.path = "/api/outfit"
             super().do_POST()
+        elif path == "/closets":
+            if self._validate_access(check_origin=True):
+                self._new_closet()
         else:
             self._send(404, b"Not found", "text/plain")
+
+    def _new_closet(self):
+        try:
+            status, result = 200, {"id": new_closet()}
+        except Exception:
+            logging.exception("옷장 만들기 실패")
+            status, result = 502, {"error": "새 옷장을 만들지 못했습니다."}
+        self._send(status, json.dumps(result).encode(), "application/json; charset=utf-8")
 
     def _assistant(self):
         try:
@@ -69,6 +114,7 @@ class Handler(ui.WardrobeHandler):
 
 # 이 프로그램 안에서만 바꿔 끼운다. 원래 서버(python -m DataBase.ui)에는 영향이 없다
 ui.WardrobeHandler, ui.recommend, ui.load_clothes = Handler, picks.recommend, load_clothes
+ui.get_wardrobe_user = get_wardrobe_user
 
 if __name__ == "__main__":
     threading.Thread(target=assistant.keep_weather, daemon=True).start()

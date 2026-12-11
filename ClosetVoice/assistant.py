@@ -5,6 +5,7 @@
 """
 
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -100,6 +101,9 @@ def wardrobe(user_id):
     while True:
         page = db.table("clothes").select("*").eq("user_id", user_id).order("id")
         page = page.range(len(rows), len(rows) + 99).execute().data
+        for row in page:  # 팀 DB 는 "3" 으로도 "3번 칸" 으로도 적는다. 여기서부터는 숫자만
+            if slot := re.fullmatch(r"(\d+)번 칸", row.get("storage_location") or ""):
+                row["storage_location"] = slot[1]
         rows += page
         if len(page) < 100:
             return rows
