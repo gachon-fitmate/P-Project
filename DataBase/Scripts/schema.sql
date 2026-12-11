@@ -1,10 +1,11 @@
--- Initial schema for a NEW clothes table. Review/migrate existing tables separately.
+-- Schema for a NEW clothes table, matching the connected Supabase project (checked 2026-12-11).
+-- Column names, types, NOT NULL and defaults were read from the live PostgREST schema.
+-- Check, unique and foreign-key constraints cannot be read that way; they are kept as designed.
 create table public.clothes (
     id uuid primary key,
     user_id uuid not null references auth.users(id),
     name text not null,
     category text not null check (category in ('top', 'bottom', 'outer')),
-    source_path text not null,
     image_bucket text not null,
     image_path text not null,
     image_sha256 text not null,
@@ -15,9 +16,13 @@ create table public.clothes (
     pattern text,
     is_available boolean not null default false,
     storage_location text,
-    location_verified_at timestamptz,
     created_at timestamptz not null default now(),
-    unique(user_id, source_path),
+    -- Image analysis (DataBase/Scripts/analyze_clothes.py)
+    description text,
+    attributes jsonb,
+    analysis_status text not null default 'pending',
+    analyzed_image_sha256 text,
+    analysis_error text,
     unique(image_bucket, image_path)
 );
 
@@ -36,13 +41,3 @@ create policy "Users read own clothing images" on storage.objects
     for select to authenticated
     using (bucket_id = 'clothes-images'
            and (storage.foldername(name))[1] = (select auth.uid())::text);
-
-alter table public.clothes
-    add column if not exists description text,
-    add column if not exists attributes jsonb,
-    add column if not exists analysis_status text
-        not null default 'pending',
-    add column if not exists analyzed_image_sha256 text,
-    add column if not exists analysis_model text,
-    add column if not exists analyzed_at timestamptz,
-    add column if not exists analysis_error text;

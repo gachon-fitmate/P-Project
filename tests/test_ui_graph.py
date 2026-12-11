@@ -56,6 +56,7 @@ class UIGraphTests(unittest.TestCase):
         with (
             patch("sys.argv", ["ui", "--host", "0.0.0.0", "--port", "8501"]),
             patch("DataBase.ui.ThreadingHTTPServer") as server,
+            patch("DataBase.ui.install_email_alerts", return_value=None),
             patch("builtins.print"),
         ):
             main()
