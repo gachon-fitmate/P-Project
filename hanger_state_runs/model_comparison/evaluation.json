@@ -1,0 +1,272 @@
+{
+  "training_images": 763,
+  "validation_images": 69,
+  "validation_class_counts": {
+    "empty_hanger": 35,
+    "with_clothes": 34
+  },
+  "final_class_counts": {
+    "empty_hanger": 8,
+    "with_clothes": 25
+  },
+  "min_state_score": 0.7,
+  "imgsz": 224,
+  "models": {
+    "classify-3": {
+      "weight_sha256": "3338058fd0eaf2c0dfaf1de15f5ac70b49d6171db062eba0a7f9556755f95c49",
+      "all": {
+        "images": 69,
+        "top1_correct": 68,
+        "correct": 66,
+        "unknown": 2,
+        "incorrect": 1,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 34,
+            "with_clothes": 0,
+            "unknown": 1
+          },
+          "with_clothes": {
+            "empty_hanger": 1,
+            "with_clothes": 32,
+            "unknown": 1
+          }
+        }
+      },
+      "final_environment": {
+        "images": 33,
+        "top1_correct": 32,
+        "correct": 30,
+        "unknown": 2,
+        "incorrect": 1,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 7,
+            "with_clothes": 0,
+            "unknown": 1
+          },
+          "with_clothes": {
+            "empty_hanger": 1,
+            "with_clothes": 23,
+            "unknown": 1
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": 8.21745000000007,
+        "p90": 9.154200000000223,
+        "frames": 138,
+        "torch_threads": 4
+      }
+    },
+    "yolo11n-cls": {
+      "weight_sha256": "00a5211c3f55a60c5ed1ab9f0544d59045b8057241eaf24a6d586d2aed32e6d6",
+      "all": {
+        "images": 69,
+        "top1_correct": 63,
+        "correct": 57,
+        "unknown": 6,
+        "incorrect": 6,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 31,
+            "with_clothes": 2,
+            "unknown": 2
+          },
+          "with_clothes": {
+            "empty_hanger": 4,
+            "with_clothes": 26,
+            "unknown": 4
+          }
+        }
+      },
+      "final_environment": {
+        "images": 33,
+        "top1_correct": 30,
+        "correct": 26,
+        "unknown": 4,
+        "incorrect": 3,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 4,
+            "with_clothes": 2,
+            "unknown": 2
+          },
+          "with_clothes": {
+            "empty_hanger": 1,
+            "with_clothes": 22,
+            "unknown": 2
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": 9.302800000000389,
+        "p90": 10.101899999999553,
+        "frames": 138,
+        "torch_threads": 4
+      }
+    },
+    "yolo26n-cls": {
+      "weight_sha256": "f0ec5239dffd769924e81a3e938bc6476542d64a317e906d79f005fe6cd53a28",
+      "all": {
+        "images": 69,
+        "top1_correct": 64,
+        "correct": 61,
+        "unknown": 5,
+        "incorrect": 3,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 30,
+            "with_clothes": 3,
+            "unknown": 2
+          },
+          "with_clothes": {
+            "empty_hanger": 0,
+            "with_clothes": 31,
+            "unknown": 3
+          }
+        }
+      },
+      "final_environment": {
+        "images": 33,
+        "top1_correct": 29,
+        "correct": 26,
+        "unknown": 4,
+        "incorrect": 3,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 3,
+            "with_clothes": 3,
+            "unknown": 2
+          },
+          "with_clothes": {
+            "empty_hanger": 0,
+            "with_clothes": 23,
+            "unknown": 2
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": 9.268850000000217,
+        "p90": 10.172200000000409,
+        "frames": 138,
+        "torch_threads": 4
+      }
+    },
+    "yolo11s-cls": {
+      "weight_sha256": "25a9a27b2a084a6834309094f03be001ff5f5e8763d7b5e0766c0ff3d57e2632",
+      "all": {
+        "images": 69,
+        "top1_correct": 65,
+        "correct": 58,
+        "unknown": 8,
+        "incorrect": 3,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 32,
+            "with_clothes": 0,
+            "unknown": 3
+          },
+          "with_clothes": {
+            "empty_hanger": 3,
+            "with_clothes": 26,
+            "unknown": 5
+          }
+        }
+      },
+      "final_environment": {
+        "images": 33,
+        "top1_correct": 33,
+        "correct": 28,
+        "unknown": 5,
+        "incorrect": 0,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 5,
+            "with_clothes": 0,
+            "unknown": 3
+          },
+          "with_clothes": {
+            "empty_hanger": 0,
+            "with_clothes": 23,
+            "unknown": 2
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": 17.48820000000073,
+        "p90": 19.246199999999547,
+        "frames": 138,
+        "torch_threads": 4
+      }
+    },
+    "yolov8n-cls-control": {
+      "weight_sha256": "9d74e34c034c793421fc2cbe4fac16a173bc68e865848f20925521807f6e30f6",
+      "all": {
+        "images": 69,
+        "top1_correct": 69,
+        "correct": 64,
+        "unknown": 5,
+        "incorrect": 0,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 33,
+            "with_clothes": 0,
+            "unknown": 2
+          },
+          "with_clothes": {
+            "empty_hanger": 0,
+            "with_clothes": 31,
+            "unknown": 3
+          }
+        }
+      },
+      "final_environment": {
+        "images": 33,
+        "top1_correct": 33,
+        "correct": 29,
+        "unknown": 4,
+        "incorrect": 0,
+        "confusion": {
+          "empty_hanger": {
+            "empty_hanger": 6,
+            "with_clothes": 0,
+            "unknown": 2
+          },
+          "with_clothes": {
+            "empty_hanger": 0,
+            "with_clothes": 23,
+            "unknown": 2
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": 8.535549999998615,
+        "p90": 9.691600000000022,
+        "frames": 138,
+        "torch_threads": 4
+      }
+    }
+  },
+  "exact_train_val_duplicate_count": 0,
+  "software": {
+    "ultralytics": "8.4.216",
+    "torch": "2.4.1+cpu"
+  },
+  "training_settings": {
+    "epochs": 12,
+    "batch": 16,
+    "imgsz": 224,
+    "device": "cpu",
+    "workers": 0,
+    "seed": 0,
+    "optimizer": "AdamW",
+    "lr0": 0.001,
+    "lrf": 0.05,
+    "momentum": 0.9,
+    "warmup_epochs": 1.0,
+    "deterministic": true,
+    "amp": false,
+    "plots": false
+  }
+}
