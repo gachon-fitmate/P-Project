@@ -19,7 +19,6 @@ import hashlib
 import io
 import os
 import time
-from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from . import config
@@ -70,16 +69,15 @@ def build_record(payload, size, category, name, user_id):
 
     id와 저장 경로는 폴더 단위로 옷을 올리는 기존 등록 스크립트와 같은 규칙으로 만든다.
     저장 경로의 첫 폴더가 사용자 ID여야 본인 사진만 읽도록 한 저장소 정책에 맞는다.
+    표에 없는 칸을 하나라도 넣으면 한 줄 전체가 거절되므로, DataBase/Scripts/schema.sql 에 있는 칸만 채운다.
     """
-    source_path = f"registered/{name}.png"
-    item_id = str(uuid5(NAMESPACE_URL, f"ai-closet:{user_id}:{source_path}"))
+    item_id = str(uuid5(NAMESPACE_URL, f"ai-closet:{user_id}:registered/{name}.png"))
     digest = hashlib.sha256(payload).hexdigest()
     return {
         "id": item_id,
         "user_id": user_id,
         "name": name,
         "category": category,
-        "source_path": source_path,
         "image_bucket": BUCKET,
         "image_path": f"{user_id}/{item_id}/{digest}.png",
         "image_sha256": digest,
@@ -97,17 +95,16 @@ def analysis_fields(attributes, digest, model):
     분석 단계는 상태가 completed 이고 분석한 사진의 해시가 저장된 사진과 같으면 그 옷을 건너뛰므로,
     등록할 때 이미 속성을 추출한 옷에 LLM을 한 번 더 부르지 않게 된다.
     extracted_by 는 등록 단계에서 채운 줄을 분석 단계가 채운 줄과 구분하려고 남긴다.
+    추출한 모델 이름은 표에 따로 칸이 없어 attributes 안에 남긴다.
     """
     values = {key: value for key, value in attributes.items() if key not in ("description", "category")}
     return {
         "description": attributes["description"].strip(),
         "color": ", ".join(attributes.get("colors") or []) or None,
         "pattern": attributes.get("pattern"),
-        "attributes": {**values, "extracted_by": "vision_model1"},
+        "attributes": {**values, "extracted_by": "vision_model1", "model": model},
         "analysis_status": "completed",
         "analyzed_image_sha256": digest,
-        "analysis_model": model,
-        "analyzed_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
