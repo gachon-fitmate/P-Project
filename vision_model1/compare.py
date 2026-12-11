@@ -20,6 +20,8 @@
                                                     # 학습에서 뺀 옷(vision.train --exclude)만
     python compare.py --src data/crops --cropped --only 46-75 --versions resnet_public resnet --no-llm
                                                     # 분류 모델끼리만 (LLM을 부르지 않아 비용이 없다)
+    python compare.py --src data/raw --no-crop --only 46-57,59-75 --versions gpt
+                                                    # 탐지·크롭 없이 원본 사진 그대로 (전처리 효과 비교)
 
 방법별 종류 정확도, 걸린 시간, 토큰 수를 표로 출력하고 out/compare/<실행 시각>/ 에 남긴다.
 Langfuse 키가 있으면 옷 한 벌 × 방법 하나를 기록 하나로 묶고, 맞혔는지를 점수로 붙인다.
@@ -249,6 +251,8 @@ def main():
     p = argparse.ArgumentParser(description="종류를 정하는 방법 비교")
     p.add_argument("--src", default=str(config.RAW_DIR), help="<옷ID>_<종류>/<방향>/ 구조의 사진 폴더")
     p.add_argument("--cropped", action="store_true", help="이미 오려 둔 사진이다. 탐지와 크롭을 건너뛴다")
+    p.add_argument("--no-crop", action="store_true",
+                   help="원본 사진을 탐지·크롭 없이 그대로 넣는다. 전처리를 한 경우와 비교할 때 쓴다")
     p.add_argument("--versions", nargs="+", choices=VERSIONS, default=VERSIONS,
                    help="비교할 방법 (종류를 정하는 쪽)")
     p.add_argument("--llm-backend", choices=list(config.LLM_BACKENDS), default=config.LLM_BACKEND,
@@ -274,7 +278,8 @@ def main():
     only = parse_numbers(args.only) or None
     if only:
         print(f"옷 번호 {args.only} 만 비교합니다")
-    garments = load_garments(args.src, None if args.cropped else pipeline, only)
+    # 이미 오려 둔 사진이든 일부러 자르지 않는 원본이든, 들어온 사진을 그대로 쓴다
+    garments = load_garments(args.src, None if args.cropped or args.no_crop else pipeline, only)
     if not garments or not versions:
         raise SystemExit(f"비교할 사진이나 방법이 없습니다: {args.src}")
 
