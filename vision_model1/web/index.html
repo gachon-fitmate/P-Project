@@ -3,39 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#f6f7f4">
+<meta name="theme-color" content="#f2f2f7">
+<!-- 태블릿 화면(ClosetVoice)과 같은 글꼴. 인터넷이 없으면 아래 font-family 의 기기 글꼴을 쓴다 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="icon" href="data:,">
 <title>Fitmate 옷 등록</title>
 <style>
-  /* 색은 옷장·추천 화면(frontend)과 같은 값을 쓴다. 반투명한 바탕과 영상을 어둡게 하는 색(rgba)은 --bg, --ink 에 투명도를 준 것이다 */
+  /* 색은 태블릿 화면(ClosetVoice/web/src/ios.css)과 같은 iOS 색을 쓴다 */
   :root {
-    --bg: #f6f7f4;          /* 바탕 */
-    --surface: #ffffff;     /* 카드, 덜 중요한 단추 */
-    --ink: #243a35;         /* 글자 */
-    --muted: #687970;       /* 덜 중요한 글자 */
-    --line: #dde3da;        /* 테두리 */
-    --line-strong: #cdd5cd; /* 단추 테두리 */
-    --accent: #284f40;      /* 주요 단추, 지금 할 일 */
-    --accent-soft: #82aa8b; /* 끝난 단계, 포커스 */
+    --bg: #f2f2f7;          /* 바탕 */
+    --surface: #ffffff;     /* 카드 */
+    --fill: rgba(118, 118, 128, .12); /* 덜 중요한 단추, 칩 */
+    --ink: #1c1c1e;         /* 글자 */
+    --muted: rgba(60, 60, 67, .6); /* 덜 중요한 글자 */
+    --line: rgba(60, 60, 67, .12);        /* 구분선 */
+    --line-strong: rgba(60, 60, 67, .2);  /* 색 점 테두리 */
+    --accent: #007aff;      /* 주요 단추, 지금 할 일 */
+    --accent-soft: #8cc1ff; /* 끝난 단계, 포커스 */
     /* 카메라 영상 위에 그리는 색 */
     --chalk: #ffffff;       /* 안내선 */
-    --hold: #6fd88a;        /* 저장까지 세는 중 */
-    --stop: #c2412f;        /* 오류 */
+    --hold: #34c759;        /* 저장까지 세는 중 */
+    --stop: #ff3b30;        /* 오류 */
   }
   * { box-sizing: border-box; }
   html { font-size: clamp(14px, 2.2vmin, 24px); }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
-               font-family: Inter, "맑은 고딕", "Noto Sans KR", system-ui, sans-serif; word-break: keep-all; }
+               font-family: "Pretendard Variable", Pretendard, -apple-system, system-ui, "Noto Sans KR", "맑은 고딕", sans-serif; word-break: keep-all; }
   body { -webkit-user-select: none; user-select: none; touch-action: manipulation; }
   [hidden] { display: none !important; }
   p, h1, h2, ol, ul, figure { margin: 0; padding: 0; }
   ol, ul { list-style: none; }
 
   button { font: inherit; font-weight: 700; font-size: 1.45rem; letter-spacing: -.01em; color: #fff;
-           background: var(--accent); border: 1px solid var(--accent); border-radius: .8rem; padding: 1.05rem 2.2rem; }
-  button.quiet { font-weight: 600; font-size: 1.05rem; padding: .7rem 1.2rem; color: var(--ink);
-                 background: var(--surface); border-color: var(--line-strong); }
-  button:active { transform: translateY(2px); }
+           background: var(--accent); border: 0; border-radius: 999px; padding: 1.05rem 2.4rem; }
+  button.quiet { font-weight: 600; font-size: 1.05rem; padding: .7rem 1.3rem; color: var(--accent);
+                 background: var(--fill); }
+  button:active { transform: scale(.97); }
   button:disabled { opacity: .45; }
   button:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 3px; }
 
@@ -46,25 +49,36 @@
   #flash.on { animation: flash .45s ease-out; }
   @keyframes flash { from { opacity: .85; } to { opacity: 0; } }
 
-  /* ---- 첫 화면 ---- */
-  #home { position: fixed; inset: 0; padding: 2.4rem 3.2rem; display: grid; gap: 1.5rem 3rem;
-          grid-template: "mark mark" auto "copy art" 1fr / 1.15fr 1fr; align-items: center; background: var(--bg); }
-  .wordmark { grid-area: mark; font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em; color: var(--accent); }
-  .home-copy { grid-area: copy; }
-  #home h1 { font-size: 4.4rem; font-weight: 800; letter-spacing: -.04em; line-height: 1.08; }
-  .lead { margin-top: 1rem; font-size: 1.3rem; line-height: 1.55; color: var(--muted); max-width: 24em; }
-  .how { margin: 2rem 0 2.4rem; display: grid; gap: .8rem; counter-reset: how; font-size: 1.2rem; }
-  .how li { counter-increment: how; display: flex; align-items: center; gap: .9rem; }
-  .how li::before { content: counter(how); flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%;
-                    display: grid; place-items: center; font-weight: 700; font-size: 1rem; color: var(--accent);
-                    background: var(--surface); border: 1px solid var(--line-strong); }
-  #home-status { margin-top: 1rem; min-height: 1.4em; font-size: 1rem; color: var(--muted); }
-  .home-art { grid-area: art; width: min(100%, 62vh); justify-self: center; }
+  /* ---- 첫 화면: 흰 카드 하나에 큰 문장, 단계 아이콘 3개, 그림, 원형 셔터 단추 ---- */
+  #home { position: fixed; inset: 0; padding: 2rem; display: grid; place-items: center; background: var(--bg); overflow: auto; }
+  .wordmark { position: absolute; top: 1.6rem; left: 2rem; font-size: 1.4rem; font-weight: 800; letter-spacing: -.03em; color: var(--ink); }
+  .embedded .wordmark { display: none; }   /* 태블릿 화면 안에서는 왼쪽 메뉴에 이름이 이미 있다 */
+  .home-card { width: min(100%, 36rem); padding: 2.8rem 2rem 2.4rem; border-radius: 28px; background: var(--surface); text-align: center; }
+  .home-card .eyebrow { font-size: 1rem; font-weight: 600; color: var(--muted); }
+  #home h1 { margin-top: .4rem; font-size: 2.5rem; font-weight: 800; letter-spacing: -.04em; line-height: 1.25; }
+  .how { margin-top: 2.2rem; display: flex; justify-content: center; gap: .4rem; }
+  .how li { width: 8.4rem; display: grid; justify-items: center; gap: .6rem; font-size: 1rem; font-weight: 600; }
+  .how svg { width: 3.9rem; height: 3.9rem; padding: .95rem; border-radius: 1.1rem; background: var(--bg);
+             fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .art-box { margin-top: 2rem; padding: 1.6rem 0; border-radius: 20px; background: var(--bg); display: grid; place-items: center; }
+  .home-art { width: min(11rem, 60%); }
+  /* 카메라 셔터 모양 단추: 검은 테두리 안의 파란 원 */
+  button.shutter { margin: 2.2rem auto 0; display: grid; place-items: center; width: 6.4rem; height: 6.4rem; padding: 0;
+                   border-radius: 50%; background: var(--surface); border: .32rem solid var(--ink); }
+  button.shutter span { width: 5rem; height: 5rem; border-radius: 50%; background: var(--accent); transition: transform .15s; }
+  button.shutter:active { transform: none; }
+  button.shutter:active span { transform: scale(.9); }
+  button.shutter:disabled { opacity: 1; border-color: var(--line-strong); }
+  button.shutter:disabled span { background: var(--line-strong); }
+  .shutter-label { margin-top: .7rem; font-size: 1.15rem; font-weight: 700; }
+  #home-status { margin-top: .5rem; min-height: 1.4em; font-size: 1rem; color: var(--muted); }
+  /* 낮은 화면(가로로 둔 태블릿, 노트북)에서는 그림을 빼서 단추까지 한 화면에 들어오게 한다 */
+  @media (max-height: 820px) { .art-box { display: none; } .home-card { padding: 2rem 2rem 1.8rem; } }
 
   /* ---- 촬영 화면 ---- */
   #guide-bar { position: fixed; top: 0; left: 0; right: 0; padding: 1rem 1.6rem; min-height: 16vh;
                display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: 1.2rem;
-               background: rgba(246, 247, 244, .94); border-bottom: 1px solid var(--line); }
+               background: rgba(242, 242, 247, .94); border-bottom: 1px solid var(--line); }
   #steps { display: flex; align-items: center; gap: .5rem; font-size: 1.05rem; font-weight: 700; color: var(--muted); }
   #steps li { display: flex; align-items: center; gap: .45rem; }
   #steps li + li::before { content: ""; width: 1.6rem; border-top: 2px dashed currentColor; margin-right: .1rem; opacity: .6; }
@@ -80,7 +94,7 @@
   #reset { justify-self: end; }
 
   #busy { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1.4rem;
-          background: rgba(246, 247, 244, .9); }
+          background: rgba(242, 242, 247, .9); }
   #busy-text { font-size: 2rem; font-weight: 800; letter-spacing: -.03em; }
   #busy-note { font-size: 1.15rem; font-weight: 600; color: var(--muted); }
   /* 바느질하듯 한 땀씩 지나가는 진행 표시 */
@@ -91,10 +105,10 @@
 
   /* ---- 결과 화면 ---- */
   #result { position: fixed; inset: 0; padding: 1.6rem; display: grid; place-content: center; justify-items: center;
-            gap: 1.4rem; background: rgba(246, 247, 244, .92); backdrop-filter: blur(8px); }
+            gap: 1.4rem; background: rgba(242, 242, 247, .92); backdrop-filter: blur(8px); }
   .tag { width: min(92vw, 58rem); max-height: 74vh; overflow: auto; padding: 2.2rem;
          display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 2.2rem; align-items: center;
-         background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+         background: var(--surface); border: 0; border-radius: 22px; }
   #result-photos { display: flex; gap: .8rem; }
   #result-photos figure { flex: 1; text-align: center; font-size: .9rem; font-weight: 600; color: var(--muted); }
   #result-photos img { display: block; width: 100%; height: 38vh; object-fit: contain; margin-bottom: .5rem;
@@ -103,7 +117,7 @@
   #result-desc { margin-top: .7rem; font-size: 1.15rem; line-height: 1.55; }
   #result-chips { margin-top: 1.3rem; display: flex; flex-wrap: wrap; gap: .55rem; }
   #result-chips li { display: flex; align-items: center; gap: .5rem; padding: .45rem .8rem; font-size: 1.05rem;
-                     font-weight: 600; background: #edf2ea; border-radius: 9px; }
+                     font-weight: 600; background: var(--fill); border-radius: 999px; }
   #result-chips span { font-weight: 500; color: var(--muted); }
   #result-chips i { width: .95rem; height: .95rem; border-radius: 50%; border: 1px solid var(--line-strong); margin-right: -.15rem; }
   #result-notes { margin-top: 1.4rem; font-size: 1.1rem; font-weight: 700; display: grid; gap: .3rem; }
@@ -113,11 +127,9 @@
   .actions { display: flex; align-items: center; gap: 1rem; }
 
   #notice { position: fixed; left: 50%; bottom: 2rem; transform: translateX(-50%); max-width: 90vw; padding: .9rem 1.5rem;
-            border-radius: 10px; background: var(--stop); color: #fff; font-size: 1.05rem; font-weight: 600; text-align: center; }
+            border-radius: 999px; background: var(--stop); color: #fff; font-size: 1.05rem; font-weight: 600; text-align: center; }
 
   @media (orientation: portrait) {
-    #home { grid-template: "mark" auto "art" auto "copy" 1fr / 1fr; padding: 2.4rem; align-items: start; }
-    .home-art { width: min(70%, 34vh); }
     /* 영상을 안내 문구 아래에 둔다. 문구가 영상을 가리지 않아 안내선을 화면 끝까지 쓸 수 있다 */
     #view { top: var(--bar); height: calc(100vh - var(--bar)); }
     #guide-bar { grid-template: "steps reset" auto "say say" auto / 1fr auto; gap: .7rem 1rem; min-height: 10.5rem; }
@@ -136,22 +148,25 @@
 
 <main id="home">
   <p class="wordmark">Fitmate</p>
-  <div class="home-copy">
-    <h1>새 옷 등록</h1>
-    <p class="lead">카메라 앞에서 옷을 펼쳐 들면 앞면과 뒷면을 차례로 찍어 옷장에 넣습니다.</p>
+  <section class="home-card">
+    <p class="eyebrow">새 옷 등록</p>
+    <h1>옷을 펼쳐 들고<br>버튼을 눌러 주세요</h1>
     <ol class="how">
-      <li>옷을 화면의 네모 안에 펼쳐 듭니다</li>
-      <li>숫자가 끝날 때까지 그대로 들고 있습니다</li>
-      <li>옷을 뒤집어 뒷면도 보여 줍니다</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg>네모 안에 펼치기</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>숫자 끝까지 그대로</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></svg>뒤집어 뒷면</li>
     </ol>
-    <button id="start" disabled>옷 등록하기</button>
+    <div class="art-box">
+      <svg class="home-art" viewBox="0 0 240 240" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 44V6h38M196 6h38v38M234 196v38h-38M44 234H6v-38" stroke="var(--ink)" stroke-width="6"/>
+        <path d="M88 46 62 54 28 80l18 30 22-13v101h104V97l22 13 18-30-34-26-26-8q-32 24-64 0Z"
+              stroke="var(--muted)" stroke-width="3" stroke-dasharray="9 8"/>
+      </svg>
+    </div>
+    <button id="start" class="shutter" disabled aria-label="옷 등록 시작"><span></span></button>
+    <p class="shutter-label" aria-hidden="true">시작</p>
     <p id="home-status"></p>
-  </div>
-  <svg class="home-art" viewBox="0 0 240 240" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M6 44V6h38M196 6h38v38M234 196v38h-38M44 234H6v-38" stroke="var(--accent)" stroke-width="6"/>
-    <path d="M88 46 62 54 28 80l18 30 22-13v101h104V97l22 13 18-30-34-26-26-8q-32 24-64 0Z"
-          stroke="var(--muted)" stroke-width="3" stroke-dasharray="9 8"/>
-  </svg>
+  </section>
 </main>
 
 <header id="guide-bar" hidden>
@@ -197,6 +212,7 @@ const IDLE_SEND_GAP = 300;                         // 촬영 중이 아닐 때 �
 const REPLY_TIMEOUT = 3000;                        // 이 시간 안에 답이 없으면 다시 보낸다(ms)
 // 다른 화면(ClosetVoice 사이트) 안에 들어가 있으면 전체 화면은 그 사이트가 맡고, 끝낸 뒤 갈 곳도 그 사이트가 정한다
 const embedded = window.parent !== window;
+if (embedded) document.documentElement.classList.add('embedded');
 
 const theme = getComputedStyle(document.documentElement);
 const color = (name) => theme.getPropertyValue(name).trim();

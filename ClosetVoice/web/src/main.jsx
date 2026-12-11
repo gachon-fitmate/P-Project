@@ -6,6 +6,8 @@ import {quick} from './voice';
 import {alikeOf,ClosetMap,DemoDoor,demoMove,fetchDemo,fetchStrangers,Inbox,lightUp,Register,sayKnown,startRegistering} from './service';
 import {Standby,useStandby} from './standby';
 import './style.css';
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+import './ios.css'; // iOS 느낌 테마. 이 줄을 빼면 원래 모양
 
 const labels={top:'상의',bottom:'하의',outer:'외투',recommend:'추천 받기',register:'옷 등록',closet:'옷장 칸',inbox:'확인할 옷'},categories=['top','bottom','outer'];
 // 추천은 단아님 화면(frontend)과 같은 방식: 완성된 코디 몇 벌, 다른 코디 다시 받기, 옷 빼기·넣기, 날씨 카드.
