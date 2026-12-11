@@ -10,6 +10,8 @@
   GET/POST /hub/demo      시연: 진짜 문 카메라 사진으로 미등록 옷이 드나드는 흉내 (D1, D2 …). FITMATE_DEMO 폴더가 있을 때만
   POST /hub/led           {"slots": [3, 5]} 그 칸의 LED 를 켠다
   /ws/led?key=            파이의 pi_led.py 가 붙는 곳 (camweb 과 같은 주소라 파이 쪽은 그대로)
+누구의 옷장인지는 web/gate.js 가 확인해서 적은 X-Closet 을 따른다(없으면 .env 의 IMPORT_USER_ID).
+문 카메라·확인할 옷·LED·시연은 실제 옷장이 있는 IMPORT_USER_ID 의 것이라 다른 옷장에는 보이지 않는다.
 환경변수 VOICE_KEY(필수), PI_DOOR(ws://파이:8091/live?key=...&only=door). 실행은 run.py 가 한다."""
 
 import asyncio
@@ -21,6 +23,7 @@ import shutil
 import sys
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -96,6 +99,22 @@ def open_live(sdp):
     with OpenAI(timeout=8, max_retries=0) as ai:  # 설치된 openai 2.30 에는 live 가 아직 없다
         body = {"session": session, "transport": {"type": "webrtc", "sdp": sdp}}
         return ai.post("/live/sessions", cast_to=object, body=body)["transport"]["sdp"]
+
+
+CLOSET = ContextVar("closet", default=None)
+
+
+class WhoseCloset:
+    """요청과 실시간 연결마다 X-Closet 을 적어 둔다. 스레드로 넘긴 일(등록 저장)에도 따라간다"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            closet = dict(scope["headers"]).get(b"x-closet")
+            CLOSET.set(str(UUID(closet.decode())) if closet else None)
+        await self.app(scope, receive, send)
 
 
 class Offer(BaseModel):
@@ -229,6 +248,8 @@ class Registration:
     def wrap(self, register):
         def registered(*args, client=None, **more):
             self.state, self.client = "saving", client
+            if CLOSET.get():
+                more["user_id"] = CLOSET.get()
             try:
                 self.row = register(*args, client=client, **more)
             except Exception:
@@ -258,6 +279,14 @@ class Registration:
         return self.state != "unchecked"
 
 
+# 12-11 에 팀 DB 의 clothes 표에서 빠진 칸. vision_model1 은 아직 여기에도 적으려 해서 등록이 통째로 실패한다
+GONE = ("source_path", "analysis_model", "analyzed_at")
+
+
+def without_gone(make):
+    return lambda *args: {k: v for k, v in make(*args).items() if k not in GONE}
+
+
 def watch_door(url, door):
     """파이의 문 스위치 (pi_stream.py &only=door). 끊기면 모름(None)으로 두고 다시 붙는다"""
     from websockets.sync.client import connect
@@ -274,7 +303,7 @@ def watch_door(url, door):
 
 
 def extend(app, key, closetcam, door_url=None, demo=None):
-    """-> Registration: main 이 등록 함수를 이것으로 감싼다"""
+    """-> 지금 요청한 옷장의 Registration 을 주는 함수: main 이 등록 함수를 이것으로 감싼다"""
     if not key:
         raise SystemExit("VOICE_KEY 를 정해 주세요.")
     sys.path.insert(0, str(closetcam))
@@ -282,11 +311,14 @@ def extend(app, key, closetcam, door_url=None, demo=None):
 
     out, led, door = closetcam / "doorcam", {"sock": None, "waiting": {}}, {"state": None}
     demo = Demo(track, demo) if demo else None
+    app.add_middleware(WhoseCloset)
 
     def place(garment):  # 시연 옷 D1 은 시연 폴더의 U1
         return (demo.out, "U" + garment[1:]) if demo and garment[0] == "D" else (out, garment)
 
     def box():
+        if CLOSET.get():
+            return []
         shown = [{**v, "demo": False} for v in strangers(track, out)]
         for v in strangers(track, demo.out) if demo else ():
             shown.append({**v, "garment": "D" + v["garment"][1:], "demo": True})
@@ -296,7 +328,11 @@ def extend(app, key, closetcam, door_url=None, demo=None):
         folder, name = place(garment)
         claim(folder, name, db_id)
 
-    registration = Registration(settle)
+    registrations = {}
+
+    def registration():
+        return registrations.setdefault(CLOSET.get(), Registration(settle))
+
     if door_url:
         threading.Thread(target=watch_door, args=(door_url, door), daemon=True).start()
 
@@ -322,15 +358,18 @@ def extend(app, key, closetcam, door_url=None, demo=None):
     def registering(
         target: Target,
     ):  # 등록하려고 꺼낸 순간 보관함에서는 빠지므로 여기에 기억해 둔다
-        registration.garment, registration.state = target.garment, "ready"
+        mine = registration()
+        mine.garment, mine.state = None if CLOSET.get() else target.garment, "ready"
         return {"ok": True}
 
     @app.get("/hub/demo")
     def demo_photos():
-        return {"photos": demo.names if demo else []}
+        return {"photos": demo.names if demo and not CLOSET.get() else []}
 
     @app.post("/hub/demo")
     def demo_move(move: DemoMove):
+        if CLOSET.get():
+            raise HTTPException(404, "시연할 수 없습니다.")
         if demo and move.photo in demo.names:
             return {"garment": "D" + demo.come(move)[1:]}
         if demo and move.garment in {v["garment"] for v in box()}:
@@ -340,12 +379,13 @@ def extend(app, key, closetcam, door_url=None, demo=None):
 
     @app.get("/hub/registration")
     def saved():
-        registration.check()
-        return {"state": registration.state}
+        mine = registration()
+        mine.check()
+        return {"state": mine.state}
 
     @app.get("/hub/door")
     def door_state():
-        return {"door": door["state"]}
+        return {"door": None if CLOSET.get() else door["state"]}
 
     @app.post("/hub/transcribe")
     async def hear(request: Request):
@@ -407,6 +447,8 @@ def extend(app, key, closetcam, door_url=None, demo=None):
 
     @app.post("/hub/led")
     async def light(lights: Lights):
+        if CLOSET.get():
+            raise HTTPException(503, "이 옷장에는 LED 가 없습니다.")
         await send({"all_off": True})  # 앞서 고른 옷의 칸은 끈다
         for slot in lights.slots:
             await send({"slot": slot, "on": True, "secs": lights.secs, "color": ""})
@@ -437,9 +479,11 @@ def main():
     def local(app, **_):  # server.py 는 0.0.0.0 에 잠금 없이 연다 → 이 PC 안에서만, 기능을 더해서
         key, door, demo = (os.getenv(k) for k in ("VOICE_KEY", "PI_DOOR", "FITMATE_DEMO"))
         registration = extend(app, key, Path(closetcam).resolve(), door, demo and Path(demo))
-        db.register_garment = registration.wrap(
-            db.register_garment
-        )  # server.py 는 쓸 때마다 가져온다
+        db.build_record, db.analysis_fields = map(
+            without_gone, (db.build_record, db.analysis_fields)
+        )
+        save = db.register_garment  # server.py 는 쓸 때마다 가져온다
+        db.register_garment = lambda *args, **more: registration().wrap(save)(*args, **more)
         serve(app, host="127.0.0.1", port=int(port), log_level="warning")
 
     uvicorn.run = local

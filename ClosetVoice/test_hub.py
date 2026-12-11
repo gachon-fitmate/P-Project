@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
         load = db.storage.from_.return_value.download
         state = lambda: web.get("/hub/registration").json()["state"]  # noqa: E731
         hub.time = Mock(wraps=time, sleep=Mock())  # 다시 확인할 때 기다리지 않는다
-        save = registration.wrap(lambda results, client: dict(row))
+        save = registration().wrap(lambda results, client: dict(row))
         assert web.post("/hub/registering", json={"garment": "../x"}).status_code == 422
         web.post("/hub/registering", json={"garment": "U1"})
         assert state() == "ready"
@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
         save([], client=db)
         assert state() == "failed"
         try:
-            registration.wrap(Mock(side_effect=ValueError("종류 없음")))([], client=db)
+            registration().wrap(Mock(side_effect=ValueError("종류 없음")))([], client=db)
             raise AssertionError("오류를 삼켰다")
         except ValueError:
             assert state() == "failed"
@@ -199,4 +199,34 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
             assert web.post("/hub/led", json={"slots": [3, 5]}).json() == {"ok": True}
             t.join()
             assert seen == ["off", 3, 5], seen
+    # 앱이 만든 다른 옷장: 실제 옷장의 문 카메라·시연·LED 는 안 보이고 건드리지 못하며, 등록은 그 사용자로 저장된다
+    me, claims = "11111111-1111-1111-1111-111111111111", (out / "claims.jsonl").read_bytes()
+    with TestClient(app, headers={"X-Closet": me}) as other:
+        assert other.get("/hub/unregistered").json() == {"clothes": []}
+        assert other.get("/hub/demo").json() == {"photos": []}
+        assert other.get("/hub/door").json() == {"door": None}
+        assert other.get("/hub/unregistered/U6/photo").status_code == 404
+        for path, body in {
+            "/hub/known": {"garment": "U6", "id": shirt},
+            "/hub/demo": {"photo": "top_레드"},
+            "/hub/led": {"slots": [3]},
+        }.items():
+            assert other.post(path, json=body).status_code in (404, 503), path
+        other.post("/hub/registering", json={"garment": "U6"})
+        token, got = hub.CLOSET.set(me), {}
+        read.return_value.data, load.return_value = [dict(row)], photo
+        registration().wrap(lambda results, client, user_id: got.update(id=user_id) or dict(row))(
+            [], client=db
+        )
+        hub.CLOSET.reset(token)
+        assert got == {"id": me} and (out / "claims.jsonl").read_bytes() == claims
+        assert other.get("/hub/registration").json() == {"state": "saved"}
+    with TestClient(app) as web:
+        assert web.get("/hub/registration").json() == {
+            "state": "failed"
+        }  # 남의 등록과 섞이지 않는다
+        assert len(web.get("/hub/unregistered").json()["clothes"]) == 1
+assert hub.without_gone(lambda name: {"name": name, "source_path": 1, "analyzed_at": 2})("a") == {
+    "name": "a"
+}
 print("hub ok")
