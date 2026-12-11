@@ -65,13 +65,13 @@ test('wake → move the closet → follow-up recommendation, with the mic off wh
  const strangers=[{garment:'U2',result:'확인필요',slot:null,since:'2026-12-10T22:06:00.000',crop:true,alike:['t2','gone','t']},{garment:'U1',result:'미등록',slot:4,since:'2026-12-10T22:05:00.000',crop:true,alike:[]}];
  const fetch=vi.fn(async url=>({ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:strangers}:url==='/hub/known'?(strangers.shift(),{ok:true}):url==='/hub/door'?{door:null}:url==='/hub/led'?{ok:true}:{plan,matches:{top:clothes.slice(0,2).map(({id,name,category})=>({id,name,category})),bottom:clothes.slice(2),outer:[]},selected_clothing:null}}));
  serve(fetch);
- const user=userEvent.setup();render(<App/>);await screen.findByText('2벌의 상의');
+ const user=userEvent.setup();render(<App/>);await screen.findByText('등록한 옷 3벌');
  const until=text=>waitFor(()=>expect(screen.getByText(text)).toBeTruthy());
  await until('"헤이 핏메이트"라고 불러 주세요');
  await hear('하의 보여줘');                       // 부르지 않은 말
- expect(screen.getByText('2벌의 상의')).toBeTruthy();
+ expect(screen.getByText('등록한 옷 3벌')).toBeTruthy();
  await hear('헤이 핏메이트 하의 보여줘');
- await until('1벌의 하의');await until('듣고 있어요');
+ await until('하의 1벌이 있어요');await until('듣고 있어요');
  expect(spoken.at(-1)).toBe('하의 1벌이에요.');
  await hear('내일 출근할 때 입을 옷 추천해줘');   // 다시 부르지 않고 이어서
  const says=line=>waitFor(()=>expect(spoken.at(-1)).toBe(line));
@@ -101,7 +101,7 @@ test('wake → move the closet → follow-up recommendation, with the mic off wh
  await until('듣고 있어요');await hear('그만');await until('"헤이 핏메이트"라고 불러 주세요');
  await user.click(screen.getByRole('button',{name:'음성 끄기'}));
  expect(ears.closed).toBe(true);
- cleanup();render(<App/>);await screen.findByText('2벌의 상의');expect(screen.getByRole('button',{name:'음성 켜기'})).toBeTruthy(); // 사용자가 껐으면 다시 열어도 꺼져 있다
+ cleanup();render(<App/>);await screen.findByText('등록한 옷 3벌');expect(screen.getByRole('button',{name:'음성 켜기'})).toBeTruthy(); // 사용자가 껐으면 다시 열어도 꺼져 있다
 });
 test('like Siri: the assistant understands free speech, remembers the talk, acts on the closet and ends it',async()=>{
  const asked=[],answers=[
@@ -116,7 +116,7 @@ test('like Siri: the assistant understands free speech, remembers the talk, acts
   return {ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:[]}:url==='/hub/led'?{ok:true}:{plan,matches:{top:clothes.slice(0,2).map(({id,name,category})=>({id,name,category})),bottom:clothes.slice(2),outer:[]},selected_clothing:null}};
  });
  serve(fetch);
- const user=userEvent.setup();render(<App/>);await screen.findByText('2벌의 상의');
+ const user=userEvent.setup();render(<App/>);await screen.findByText('등록한 옷 3벌');
  const until=text=>waitFor(()=>expect(screen.getByText(text)).toBeTruthy()),says=line=>waitFor(()=>expect(spoken.at(-1)).toBe(line));
  await until('"헤이 핏메이트"라고 불러 주세요');
  const before=spoken.length;await hear('헤이 핏메이트');await until('듣고 있어요');expect(spoken.length).toBe(before); // 부르면 말없이 바로 듣는다
@@ -143,7 +143,7 @@ test('a garment the user decided on is kept, and the rest is recommended around 
   return {ok:true,json:async()=>url==='/api/clothes'?{clothes:all}:url==='/hub/unregistered'?{clothes:[]}:url==='/hub/led'?{ok:true}:{plan,matches:{top:clothes.slice(0,2),bottom:clothes.slice(2),outer:id?[]:[coat]},selected_clothing:id?{id,name:'outer-01',category:'outer'}:null}};
  });
  serve(fetch);
- render(<App/>);await screen.findByText('2벌의 상의');
+ render(<App/>);await screen.findByText('등록한 옷 4벌');
  const until=text=>waitFor(()=>expect(screen.getByText(text)).toBeTruthy()),says=line=>waitFor(()=>expect(spoken.at(-1)).toBe(line)),sent=()=>JSON.parse(fetch.mock.calls.findLast(([url])=>url==='/api/picks')[1].body);
  await until('"헤이 핏메이트"라고 불러 주세요');await hear('헤이 핏메이트');await until('듣고 있어요');
  await hear('네이비 블레이저 입을 건데 뭐랑 입지');await says('네이비 블레이저에 어울리는 옷을 찾았어요. 상의를 골라 주세요. 1번 흰 셔츠, 2번 회색 맨투맨.');await until('듣고 있어요');
@@ -171,7 +171,7 @@ test('realtime: calling opens it, speech before it connects is kept, requests go
  const peer=fakePeer();let open;
  const answers=[{action:'none',say:'내일 아침은 2도예요.'},{action:'find',say:'',clothes:['t']}];
  serve(async url=>url==='/hub/live'?new Promise(resolve=>{open=()=>resolve({ok:true,json:async()=>({sdp:'answer'})});}):{ok:true,json:async()=>url==='/api/assistant'?answers.shift():url==='/api/clothes'?{clothes}:url==='/hub/led'?{ok:true}:{clothes:[]}});
- render(<App/>);await screen.findByText('2벌의 상의');await screen.findByText('"헤이 핏메이트"라고 불러 주세요');
+ render(<App/>);await screen.findByText('등록한 옷 3벌');await screen.findByText('"헤이 핏메이트"라고 불러 주세요');
  await hear('오늘 날씨 좋다');expect(peer.count).toBe(0);expect(written).toEqual([]);                      // 부르기 전에는 연결하지 않는다(요금)
  await hear('헤이 핏메이트');await screen.findByText('듣고 있어요');expect(peer.count).toBe(1);
  await hear('내일 추워?');                                                   // 연결되는 동안 한 말
@@ -191,9 +191,9 @@ test('realtime: calling opens it, speech before it connects is kept, requests go
 test('realtime: when it cannot connect, the basic voice answers; it can be turned off',async()=>{
  const peer=fakePeer();vi.spyOn(console,'warn').mockImplementation(()=>{});
  serve(async url=>url==='/hub/live'?{ok:false,status:502}:{ok:true,json:async()=>url==='/api/clothes'?{clothes}:{clothes:[]}});
- const user=userEvent.setup();render(<App/>);await screen.findByText('2벌의 상의');await screen.findByText('"헤이 핏메이트"라고 불러 주세요');
- await hear('헤이 핏메이트 다음');await waitFor(()=>expect(spoken).toEqual(['마지막 페이지예요.']));expect(peer.count).toBe(1);
+ const user=userEvent.setup();render(<App/>);await screen.findByText('등록한 옷 3벌');await screen.findByText('"헤이 핏메이트"라고 불러 주세요');
+ await hear('헤이 핏메이트 다음');await waitFor(()=>expect(spoken).toEqual(['상의, 하의, 외투 중에 무엇을 볼까요?']));expect(peer.count).toBe(1);
  await screen.findByText('듣고 있어요');await hear('그만');await screen.findByText('"헤이 핏메이트"라고 불러 주세요');
- await user.click(screen.getByRole('checkbox',{name:/실시간 대화/}));
+ await user.click(screen.getByRole('switch',{name:/실시간 대화/}));
  await hear('헤이 핏메이트 다음');await waitFor(()=>expect(spoken.length).toBe(3));expect(peer.count).toBe(1);expect(localStorage.getItem('realtime')).toBe('off');
 });

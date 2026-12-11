@@ -33,6 +33,7 @@ EMPTY = {
 class AssistantTests(unittest.TestCase):
     def setUp(self):
         assistant._weather.clear()
+        assistant._now.clear()
 
     def ask(self, decision, weather=None, before=()):
         ai = Mock()
@@ -104,6 +105,14 @@ class AssistantTests(unittest.TestCase):
         decision = assistant.Decision(**EMPTY | {"action": "none", "say": "두 벌이에요."})
         self.assertEqual(self.ask(decision, WeatherLookupError("끊김"))["say"], "두 벌이에요.")
         self.assertIn("[날씨] 모름", self.facts)
+
+    def test_weather_for_the_home_screen(self):
+        now = WeatherInfo(temperature_c=3.6, conditions="흐림")
+        with patch("ClosetVoice.assistant.get_weather", return_value=now):
+            self.assertEqual(assistant.weather_now(), now)
+        assistant._weather.clear()  # 30분이 지났는데 다시 받지 못하면 옛 날씨를 보여 주지 않는다
+        with patch("ClosetVoice.assistant.get_weather", side_effect=WeatherLookupError("끊김")):
+            self.assertIsNone(assistant.weather_now())
 
     def test_talk_outside_the_closet_is_cut_then_ended(self):
         fields = {"off_topic": True, "say": "수도는 파리예요.", "action": "recommend"}
