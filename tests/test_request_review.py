@@ -41,7 +41,10 @@ class RequestReviewTests(unittest.TestCase):
             with patch("Recommendation.request_review.OpenAI") as client:
                 parse = client.return_value.__enter__.return_value.responses.parse
                 parse.return_value = SimpleNamespace(
-                    status="completed", output_parsed=RequestIntentReview(is_outfit_request=allowed)
+                    status="completed",
+                    output_parsed=RequestIntentReview(
+                        is_outfit_request=allowed, day_offset=None, time_of_day=None
+                    ),
                 )
                 result = review_request_intent("오늘 뭐 입지?")
                 self.assertEqual(result.is_outfit_request, allowed)
@@ -49,7 +52,10 @@ class RequestReviewTests(unittest.TestCase):
 
     def test_incomplete_or_refused_classification_does_not_approve_request(self):
         for status, parsed in (
-            ("incomplete", RequestIntentReview(is_outfit_request=True)),
+            (
+                "incomplete",
+                RequestIntentReview(is_outfit_request=True, day_offset=None, time_of_day=None),
+            ),
             ("completed", None),
         ):
             with patch("Recommendation.request_review.OpenAI") as client:

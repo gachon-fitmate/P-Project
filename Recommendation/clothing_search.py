@@ -15,6 +15,7 @@ from app_tracing import OpenAI, observe
 from DataBase.Scripts.clients import get_chroma_client, get_supabase_client
 
 from .schemas import OutfitPlan
+from .timeouts import OPENAI_MAX_RETRIES, OPENAI_TIMEOUT_EMBEDDING
 
 
 class ClothingMatch(BaseModel):
@@ -86,9 +87,13 @@ def search_clothes(
         for category, spec in specs
         if spec is not None and category != excluded_category
     ]
-    texts = [". ".join([spec.clothing_type, spec.style, *spec.details]) for _, spec in specs]
+    texts = [spec.search_text() for _, spec in specs]
     owned_client = client is None
-    ai = client if client is not None else OpenAI(timeout=30, max_retries=2)
+    ai = (
+        client
+        if client is not None
+        else OpenAI(timeout=OPENAI_TIMEOUT_EMBEDDING, max_retries=OPENAI_MAX_RETRIES)
+    )
     try:
         embeddings = ai.embeddings.create(
             model=model, dimensions=dimensions, input=texts, encoding_format="float"
