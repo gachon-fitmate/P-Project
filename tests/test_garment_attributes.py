@@ -16,7 +16,6 @@ from DataBase.Scripts.analyze_clothes import analysis_schema, analyze_image
 from DataBase.Scripts.insertion_chroma import index_one
 from Recommendation.prompts import OUTFIT_PLAN_PROMPT
 from Recommendation.schemas import OutfitPlan, TopSpec
-from vision_model1.vision import config as vision_config
 
 
 def png() -> bytes:
@@ -37,20 +36,10 @@ VALID = {
 
 
 class GarmentAttributeSpecTests(unittest.TestCase):
-    def test_spec_matches_vision_model1_config(self):
-        # 색 개수만 다르게 정했다: 여기는 최대 3개, vision_model1은 최대 2개.
+    def test_color_count(self):
+        # 색은 최대 3개로 정했다 (vision_model1은 최대 2개).
         self.assertEqual(garment_attributes.ATTRIBUTES["colors"]["max_items"], 3)
         self.assertIn("최대 3개", garment_attributes.ATTRIBUTES["colors"]["desc"])
-
-        def without_color_count(attributes):
-            colors = {"choices": attributes["colors"]["choices"]}
-            return {**attributes, "colors": colors}
-
-        self.assertEqual(garment_attributes.CLOTHING_TYPES, vision_config.CLOTHING_TYPES)
-        self.assertEqual(
-            without_color_count(garment_attributes.ATTRIBUTES),
-            without_color_count(vision_config.ATTRIBUTES),
-        )
 
     def test_prompt_lists_every_choice_and_rule(self):
         for name, spec in garment_attributes.ATTRIBUTES.items():

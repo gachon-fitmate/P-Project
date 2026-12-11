@@ -59,7 +59,8 @@ class GraphRetryTests(unittest.TestCase):
     def test_policies(self):
         transient, once = RETRY_POLICIES
         self.assertEqual(
-            (transient.max_attempts, transient.initial_interval, transient.max_interval), (3, 0.5, 4.0)
+            (transient.max_attempts, transient.initial_interval, transient.max_interval),
+            (3, 0.5, 4.0),
         )
         self.assertEqual(once.max_attempts, 2)
 
@@ -83,7 +84,9 @@ class GraphRetryTests(unittest.TestCase):
         self.assertEqual(weather.call_count, 3)
         self.assertEqual(caught.exception.node, "fetch_weather")
         self.assertEqual(caught.exception.service, "weather")
-        self.assertEqual(self.events[-1], {"type": "progress", "stage": "weather", "status": "error"})
+        self.assertEqual(
+            self.events[-1], {"type": "progress", "stage": "weather", "status": "error"}
+        )
         self.assertEqual(sum(e["status"] == "error" for e in self.events), 1)
 
     def test_supabase_connection_error_is_retried_and_mapped(self):
