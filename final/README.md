@@ -200,6 +200,8 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 
 **확인한 범위 (2026-12-11, Windows 11, AMD Ryzen 5 5600, NVIDIA 없음)**: 빈 폴더에 새로 받아 `setup.ps1` → `test.ps1` 모두 통과 → `run.ps1`로 전부 켜기(파이 자리에는 녹화 영상) → 추천 한 번 끝까지 → 앱 3개 빌드. `pi_install.ps1`은 파이를 흉내 낸 폴더로만 시험했습니다. **새 PC에서 처음 확인해야 하는 것**: NVIDIA 그래픽카드로 판정, `pi_install.ps1`과 ESP32 펌웨어를 실제 기기에, 태블릿 앱 설치.
 
+**통합본 확인 (2026-12-12 새벽, 현준 PC, Windows 11)**: 현준 등록·화면과 단아 최종 추천을 넣은 뒤 빈 상태에서 `setup.ps1` → `test.ps1` 모두 통과 → 파이 없이 `run.ps1`로 켜서 태블릿(같은 핫스팟)에서 옷 목록, 추천(날씨, 다른 코디), 옷 등록 확인. 남은 확인: 파이(`pi_install.ps1`)와 문 카메라·LED.
+
 함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [`ClosetCam/pi`의 설명](../ClosetCam/pi/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
 
 문 카메라 모델에는 비상업 조건의 공개 데이터로 만든 것이 섞여 있습니다. 상업적으로 쓰기 전에 [`ClosetCam/README.md`의 사용 조건](../ClosetCam/README.md#사용-조건)을 확인하세요.
