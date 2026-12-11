@@ -9,6 +9,10 @@
 # 위치 규칙: 저장소의 `.github/workflows/` 폴더 안에 있는 .yml 파일을
 #            GitHub Actions가 자동으로 인식해서 실행합니다. (파일명은 자유)
 #
+# 검사 범위: DataBase/, Recommendation/, scripts/, tests/ (+ frontend/ React 빌드)
+#   다른 팀원이 구현한 vision_model1/, ClosetCam/, cv3/는 린트·테스트 대상이 아닙니다.
+#   tests/의 테스트도 이 세 폴더를 import하지 않아야 합니다.
+#
 # 주요 Job (각 Job은 독립된 가상머신에서 실행됨):
 #   1. lint:      Ruff를 사용한 코드 품질·포맷 검사
 #   2. test:      unittest 단위 테스트 (lint 성공 시에만 실행)
@@ -65,8 +69,8 @@ jobs:
   # ═══════════════════════════════════════════════════════════════
   # Job 1: Lint (코드 품질 검사)
   # 로컬에서 미리 돌려보기:
-  #   uv run --locked ruff check DataBase/ Recommendation/
-  #   uv run --locked ruff format DataBase/ Recommendation/ --check
+  #   uv run --locked ruff check DataBase/ Recommendation/ scripts/ tests/
+  #   uv run --locked ruff format DataBase/ Recommendation/ scripts/ tests/ --check
   # ═══════════════════════════════════════════════════════════════
   lint:
     name: Code Quality
@@ -93,14 +97,14 @@ jobs:
       - name: Run Ruff (lint)
         # 린트: 안 쓰는 import·문법 실수 등을 잡음
         # --output-format=github → 문제 위치가 PR 코드 라인에 표시됨
-        # 요청한 Python 폴더인 DataBase/·Recommendation/만 검사합니다.
+        # DataBase/·Recommendation/·scripts/·tests/만 검사합니다.
+        # vision_model1/·ClosetCam/·cv3/와 루트 실험 파일은 검사하지 않습니다.
         # frontend의 JavaScript·React는 아래 frontend Job에서 테스트·빌드합니다.
-        # tests/는 Ruff 대상에서 제외하되 아래 test Job에서 실행합니다.
-        run: uv run --locked ruff check DataBase/ Recommendation/ --output-format=github
+        run: uv run --locked ruff check DataBase/ Recommendation/ scripts/ tests/ --output-format=github
 
       - name: Run Ruff (format)
         # 포맷 검사: --check는 "고치지 말고 규칙에 맞는지 확인만" (다르면 실패)
-        run: uv run --locked ruff format DataBase/ Recommendation/ --check
+        run: uv run --locked ruff format DataBase/ Recommendation/ scripts/ tests/ --check
 
   # ═══════════════════════════════════════════════════════════════
   # Job 2: Test (단위 테스트)
@@ -126,6 +130,7 @@ jobs:
         # 현재 테스트는 Python 기본 unittest 기반으로 pytest 설치가 필요 없습니다.
         # 외부 서비스는 mock으로 처리하며 운영 .env·Secrets는 전달하지 않습니다.
         # 공통 환경변수로 Langfuse·LangSmith의 외부 추적 전송도 비활성화합니다.
+        # tests/ 폴더의 테스트만 실행합니다. vision_model1/·ClosetCam/·cv3/는 대상이 아닙니다.
         run: uv run --locked python -m unittest discover -s tests -v
 
   # ═══════════════════════════════════════════════════════════════

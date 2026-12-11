@@ -88,7 +88,9 @@ class EmailAlerterTests(unittest.TestCase):
         self.assertEqual(
             message["Subject"], "[FitMate] 오류 알림 · fetch_weather · TransientServiceError"
         )
-        self.assertEqual((message["From"], message["To"]), ("sender@example.com", "ops@example.com"))
+        self.assertEqual(
+            (message["From"], message["To"]), ("sender@example.com", "ops@example.com")
+        )
         body = message.get_content()
         for text in (
             "2026-12-11 14:32:05 KST",

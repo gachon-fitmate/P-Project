@@ -1,8 +1,8 @@
 """옷 속성 규격. 특징 추출과 추천이 같은 값 목록으로 응답하게 한다.
 
-vision_model1/vision/config.py의 CLOTHING_TYPES, ATTRIBUTES와 같은 값이어야 한다.
-운영 이미지에는 vision_model1이 들어가지 않으므로 여기에 두고,
-tests/test_garment_attributes.py가 두 규격이 같은지 확인한다.
+vision_model1/vision/config.py의 규격을 바탕으로 만들었다. 운영 이미지에는
+vision_model1이 들어가지 않으므로 여기에 따로 둔다. CI는 vision_model1을 검사하지
+않으므로, 그쪽 규격이 바뀌면 이 파일을 직접 맞춰야 한다.
 """
 
 CATEGORY_NAMES = {"top": "상의", "bottom": "하의", "outer": "외투"}
