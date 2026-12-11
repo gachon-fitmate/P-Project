@@ -62,6 +62,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("mirror", MODE_PRIVATE);
+        String built = getString(R.string.closet_address);
+        if (!built.equals(prefs.getString("built", ""))) // 다른 서버용으로 업데이트됐다: 예전 주소와 인증서는 잊는다
+            prefs.edit().putString("built", built).remove("url").remove("cert").apply();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -166,16 +169,22 @@ public class MainActivity extends Activity {
         main.postDelayed(open, 5000);
     }
 
+    /** 실제 옷장을 여는 앱인가(새 옷장을 만드는 앱이 아니라). 든 key 가 없거나 틀리면 key 를 묻는다 */
+    private boolean needsKey() {
+        String built = getString(R.string.closet_address);
+        return !built.isEmpty() && Uri.parse(built).getQueryParameter("join") == null;
+    }
+
     /** 주소 없이 만든 앱이거나, 원래 옷장을 여는 태블릿이면 사이트 주소(?key= 포함)를 붙여 넣는다 */
     private void askAddress() {
         if (dialog != null && dialog.isShowing()) return;
         main.removeCallbacks(open);
         EditText box = new EditText(this);
         box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        box.setHint("https://…:8000/?key=…");
+        box.setHint(needsKey() ? "key" : "https://…:8000/?key=…");
         dialog = new AlertDialog.Builder(this)
-                .setTitle("옷장 사이트 주소")
-                .setMessage("서버 PC 가 알려 준 주소를 key 까지 그대로 붙여 넣어 주세요.")
+                .setTitle(needsKey() ? "옷장 key" : "옷장 사이트 주소")
+                .setMessage(needsKey() ? "사이트 주소에서 ?key= 뒤의 글자를 넣어 주세요. 한 번만 넣으면 됩니다." : "서버 PC 가 알려 준 주소를 key 까지 그대로 붙여 넣어 주세요.")
                 .setView(box)
                 .setCancelable(false)
                 .setPositiveButton("열기", (d, w) -> {
@@ -185,6 +194,10 @@ public class MainActivity extends Activity {
                         open();
                     } else if ("https".equals(uri.getScheme()) && uri.getHost() != null) {
                         prefs.edit().putString("url", uri.toString()).remove("cert").apply();
+                        open();
+                    } else if (needsKey() && uri.getScheme() == null) {
+                        String url = Uri.parse(getString(R.string.closet_address)).buildUpon().clearQuery().appendQueryParameter("key", uri.toString()).toString();
+                        prefs.edit().putString("url", url).apply();
                         open();
                     } else {
                         fail("https:// 로 시작하는 주소를 넣어 주세요.");
@@ -211,7 +224,9 @@ public class MainActivity extends Activity {
                 handler.cancel();
                 return;
             }
-            String known = prefs.getString("cert", null);
+            // 앱에 든 주소는 앱에 든 지문과 비교한다. 직접 넣은 주소만 처음 본 것을 믿는다
+            String built = getString(R.string.closet_cert);
+            String known = prefs.getString("cert", prefs.contains("url") || built.isEmpty() ? null : built);
             if (known == null || known.equals(seen)) {
                 prefs.edit().putString("cert", seen).apply();
                 handler.proceed();
@@ -222,7 +237,7 @@ public class MainActivity extends Activity {
             if (dialog != null && dialog.isShowing()) return;
             dialog = new AlertDialog.Builder(MainActivity.this)
                     .setTitle("서버 인증서가 바뀌었습니다")
-                    .setMessage("서버를 다시 설치했거나 인증서를 새로 만들었다면 계속해도 됩니다. 그런 적이 없으면 같은 와이파이의 다른 기기가 서버인 척하는 것일 수 있습니다.")
+                    .setMessage("서버를 다시 설치했거나 인증서를 새로 만들었다면 계속해도 됩니다. 그런 적이 없으면 다른 기기가 서버인 척하는 것일 수 있으니 중지해 주세요.")
                     .setCancelable(false)
                     .setPositiveButton("계속", (d, w) -> {
                         prefs.edit().putString("cert", seen).apply();
@@ -245,7 +260,9 @@ public class MainActivity extends Activity {
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             if (request.isForMainFrame()) {
-                fail(response.getStatusCode() == 403 ? "주소의 key 가 맞지 않습니다. 서버의 key 를 바꿨다면 앱을 새로 설치해야 합니다." : "옷장 서버 오류 " + response.getStatusCode());
+                boolean ask = response.getStatusCode() == 403 && needsKey();
+                fail(ask ? "옷장 key 가 필요합니다." : response.getStatusCode() == 403 ? "주소의 key 가 맞지 않습니다. 서버의 key 를 바꿨다면 앱을 새로 설치해야 합니다." : "옷장 서버 오류 " + response.getStatusCode());
+                if (ask) askAddress();
             }
         }
 

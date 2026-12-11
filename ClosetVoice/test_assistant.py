@@ -46,6 +46,7 @@ class AssistantTests(unittest.TestCase):
         with (
             patch("ClosetVoice.assistant.OpenAI", ai),
             patch("ClosetVoice.assistant.wardrobe", return_value=ROWS),
+            patch("ClosetVoice.assistant.ask_hub", return_value={}),
             patch("ClosetVoice.assistant.get_weather", side_effect=weather) as self.weather,
         ):
             result = assistant.reply(SimpleNamespace(id=uuid4()), request)
@@ -67,6 +68,37 @@ class AssistantTests(unittest.TestCase):
             self.assertIn(fact, self.facts)
         self.ask(decision, fine)
         self.weather.assert_not_called()  # 날씨는 30분 동안 다시 묻지 않는다
+
+    def test_knows_the_real_closet(self):
+        hub = {"door": "open", "led": True, "strangers": [1, None]}
+        hub["moves"] = [
+            {"time": "2026-12-11T18:05:09.1", "action": "out", "kind": "등록", "id": "b"},
+            {"time": "2026-12-11T18:01:00.1", "action": "in", "kind": "미등록", "id": None},
+        ]
+        mine = "\n".join(assistant.physical(ROWS, hub, True))
+        for fact in (
+            "2벌 중 1벌이 걸려 있다",
+            "빈 칸: 2, 4, 5, 6, 7, 8",
+            "등록되지 않은 옷 2벌",
+            "문: 열림 / LED: 연결됨",
+            "12-11 18:05 외투 나감, 12-11 18:01 미등록 옷 들어옴",
+        ):
+            self.assertIn(fact, mine)
+        other = "\n".join(assistant.physical(ROWS, hub, False))
+        self.assertIn("- [상의] 베이지 폴로셔츠 / 3번 칸", other)
+        self.assertEqual(
+            assistant.title({"category": "bottom", "attributes": {"clothing_type": "기타"}}), "하의"
+        )
+        for private in ("열림", "18:05", "들어옴"):  # 집에 사람이 있는지 드러나는 것
+            self.assertNotIn(private, other)
+        self.assertIn("문: 모름", "\n".join(assistant.physical(ROWS, {}, True)))
+
+    def test_which_closet_decides_what_is_told(self):
+        decision = assistant.Decision(**EMPTY | {"action": "none"})
+        with patch.dict(os.environ, {"IMPORT_USER_ID": str(uuid4())}):
+            self.ask(decision)
+        self.assertIn("[실제 옷장]", self.facts)
+        self.assertNotIn("드나든 옷(새것부터)", self.facts)
 
     def test_answers_without_weather(self):
         decision = assistant.Decision(**EMPTY | {"action": "none", "say": "두 벌이에요."})

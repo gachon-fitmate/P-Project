@@ -4,9 +4,11 @@
 실제 조작과 결과 안내(위치, 개수, 추천)는 화면(web/src/main.jsx)이 한다.
 """
 
+import json
 import os
 import re
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
@@ -19,6 +21,7 @@ from Recommendation.weather import get_weather
 
 MODEL = "gpt-5.6"  # 12-10 비교: gpt-4.1-mini 와 빠르기는 비슷하고(약 2초) 없는 옷을 지어내지 않았다. 바꾸려면 FITMATE_ASSISTANT_MODEL
 KST = timezone(timedelta(hours=9))
+HUB = "http://127.0.0.1:8502"  # 같은 PC 의 hub.py (run.py 가 켠다)
 CATEGORIES = {"top": "상의", "bottom": "하의", "outer": "외투"}
 ONLY_CLOSET = "저는 옷장과 옷에 관한 것만 도와드려요. 옷 추천이나 위치를 물어봐 주세요."
 GOODBYE = "옷장 일이 생기면 다시 불러 주세요."
@@ -34,11 +37,12 @@ RULES = """너는 스마트 옷장의 개인 비서 '핏메이트'다. 사용자
 - '옷장 밖'은 지금 칸에 없는 등록된 옷이다. 걸 때는 아무 빈 칸에 걸면 된다.
 - 문 카메라가 못 알아본 옷은 [확인할 옷]에 쌓인다. 사용자가 이미 등록된 옷인지, 새 옷인지 알려 주면 정리된다.
 - 새 옷 등록은 문을 닫은 채 옷의 앞과 뒤를 카메라에 보여 주는 순서다. DB 저장이 확인되기 전에는 문을 열라고 하지 않는다.
+- [실제 옷장]은 집에 있는 진짜 옷장의 지금 상태다. 무엇이 걸렸는지, 빈 칸, 문, LED, 드나든 기록을 물으면 여기 적힌 대로 none 으로 답한다. 적히지 않은 것은 모른다고 한다. 네 벌이 넘으면 하나씩 읽지 말고 종류별 개수만 말한다.
 - 추천은 종류마다 최대 3벌을 찾아 주고 사용자가 한 벌씩 고른다. 다 고르면 위치를 알려 주고 칸에 불을 켠다.
 
 대답(say)
 - 친근한 존댓말로 한두 문장. 목록·기호·이모지 없이 귀로 듣기 좋게 말한다. 옷은 '베이지 폴로셔츠'처럼 색과 종류로 부른다.
-- 아래 [옷]·[확인할 옷]·[날씨]에 있는 사실만 말한다. 없는 옷, 모르는 정보는 없다고 하거나 모른다고 한다.
+- 아래 [옷]·[실제 옷장]·[확인할 옷]·[날씨]에 있는 사실만 말한다. 없는 옷, 모르는 정보는 없다고 하거나 모른다고 한다.
 - 세탁·보관 방법이나 색 조합 같은 일반적인 옷 상식은 네가 아는 대로 짧게 조언해도 된다.
 - 문장은 음성인식 결과라 비슷한 소리로 잘못 적혔을 수 있다. 뜻을 짐작하고, 정말 모르겠으면 짧게 되묻는다.
 - 앞 대화를 이어서 이해한다("그거", "더 따뜻한 걸로", "응").
@@ -101,21 +105,74 @@ def wardrobe(user_id):
     while True:
         page = db.table("clothes").select("*").eq("user_id", user_id).order("id")
         page = page.range(len(rows), len(rows) + 99).execute().data
-        for row in page:  # 팀 DB 는 "3" 으로도 "3번 칸" 으로도 적는다. 여기서부터는 숫자만
-            if slot := re.fullmatch(r"(\d+)번 칸", row.get("storage_location") or ""):
-                row["storage_location"] = slot[1]
+        for row in page:  # 팀 DB 는 "3" 으로도 "3번 칸" 으로도 적는다. 실제 칸인 1~8 만 숫자로 남기고 나머지는 옷장 밖이다
+            slot = re.fullmatch(r"([1-8])(번 칸)?", row.get("storage_location") or "")
+            row["storage_location"] = slot and slot[1]
         rows += page
         if len(page) < 100:
             return rows
 
 
-def describe(number, row):
+def title(row):
     a = row.get("attributes") or {}
-    words = [row.get("color"), a.get("clothing_type") or CATEGORIES.get(row["category"])]
+    kind = a.get("clothing_type")
+    if kind in (None, "", "기타"):
+        kind = CATEGORIES.get(row["category"])
+    words = [row.get("color"), kind]
+    return " ".join(w for w in words if w)
+
+
+def describe(number, row):
     where = f"{row['storage_location']}번 칸" if row.get("storage_location") else "옷장 밖"
-    title = " ".join(w for w in words if w)
     details = (row.get("description") or "")[:160]
-    return f"{number}. [{CATEGORIES.get(row['category'])}] {title} / {where} / {details}"
+    return f"{number}. [{CATEGORIES.get(row['category'])}] {title(row)} / {where} / {details}"
+
+
+def ask_hub():
+    """문·LED·드나든 기록. 등록 서버가 꺼져 있으면 {}: 그래도 DB 에 적힌 칸으로 답할 수 있다"""
+    try:
+        with urllib.request.urlopen(HUB + "/hub/closet", timeout=1) as answer:
+            return json.load(answer)
+    except (OSError, ValueError):
+        return {}
+
+
+def physical(rows, hub, mine):
+    """실제 옷장의 지금 상태. rows 는 실제 옷장 주인의 옷. 앱으로 만든 옷장(mine=False)에는 걸린 옷과 빈 칸만
+    알려 준다: 문과 드나든 시각은 집에 사람이 있는지 드러낸다"""
+    inside = [row for row in rows if row.get("storage_location")]
+    strangers = hub.get("strangers", [])
+    used = {row["storage_location"] for row in inside} | {str(slot) for slot in strangers}
+    free = [str(slot) for slot in range(1, 9) if str(slot) not in used]
+    facts = [
+        f"[실제 옷장] 등록된 옷 {len(rows)}벌 중 {len(inside)}벌이 걸려 있다. "
+        f"1~8번 칸 중 빈 칸: {', '.join(free) or '없음'}"
+    ]
+    if not mine:
+        facts.append(
+            "실제 옷장의 옷은 이 사용자의 것이 아니다. '내 옷장', '내 옷', 그냥 '옷장'은 언제나 위의 [옷]이고, "
+            "'실제 옷장'이나 '집에 있는 옷장'이라고 할 때만 아래로 답한다(none). "
+            "find, pick, recommend 에는 쓰지 않는다. 문 상태와 드나든 기록은 이 앱에서 알 수 없다."
+        )
+        facts += [
+            f"- [{CATEGORIES.get(row['category'])}] {title(row)} / {row['storage_location']}번 칸"
+            for row in inside
+        ]
+        return facts
+    if strangers:
+        facts[0] += f". 등록되지 않은 옷 {len(strangers)}벌도 안에 있다"
+    door = {"open": "열림", "closed": "닫힘"}.get(hub.get("door"), "모름(문 센서가 연결되지 않음)")
+    facts.append(f"문: {door} / LED: {'연결됨' if hub.get('led') else '연결되지 않음'}")
+    names = {row["id"]: title(row) for row in rows}
+    moves = [
+        f"{m['time'][5:16].replace('T', ' ')} {names.get(m['id'], m['kind'] + ' 옷')} "
+        + ("들어옴" if m["action"] == "in" else "나감")
+        for m in hub.get("moves", [])
+    ]
+    return [
+        *facts,
+        f"최근 드나든 옷(새것부터): {', '.join(moves) or '기록 없음(문 카메라가 꺼져 있는 동안은 남지 않는다)'}",
+    ]
 
 
 _weather = {}  # 지역 → (받은 시각, 문장). 30분 동안 다시 묻지 않는다
@@ -161,12 +218,13 @@ def forecast(location):
 
 def reply(user, request):
     """{"say", "action", ...}. clothes 는 옷 번호 대신 DB id 로 바꿔 돌려준다"""
-    with ThreadPoolExecutor(2) as pool:
-        rows, weather = (
-            pool.submit(wardrobe, str(user.id)),
-            pool.submit(forecast, request.location),
-        )
-        rows, weather = rows.result(), weather.result()
+    owner = os.getenv("IMPORT_USER_ID", "").strip()  # 실제 옷장의 주인
+    mine = str(user.id) == owner
+    with ThreadPoolExecutor(4) as pool:
+        rows = pool.submit(wardrobe, str(user.id))
+        real = rows if mine or not owner else pool.submit(wardrobe, owner)
+        hub, weather = pool.submit(ask_hub), pool.submit(forecast, request.location)
+        rows, real, hub, weather = (f.result() for f in (rows, real, hub, weather))
     now = datetime.now(KST)
     day = "월화수목금토일"[now.weekday()]
     facts = [
@@ -174,6 +232,7 @@ def reply(user, request):
         f"[날씨] {weather}",
         f"[옷] 모두 {len(rows)}벌",
         *(describe(i, row) for i, row in enumerate(rows, 1)),
+        *(physical(real, hub, mine) if owner else ()),
         request.screen,
     ]
     with OpenAI(timeout=20, max_retries=1) as ai:

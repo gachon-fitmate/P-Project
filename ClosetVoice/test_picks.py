@@ -77,7 +77,7 @@ class PicksTests(unittest.TestCase):
         rows = [
             {"id": i, "name": f"top-{i}", "image_bucket": "b", "image_path": f"{i}.png"}
             | {"attributes": {"clothing_type": "셔츠"} if i else None}
-            | {"storage_location": [None, "3", "32번 칸"][i]}
+            | {"storage_location": ["32번 칸", "3", "8번 칸"][i]}
             for i in range(3)
         ]
         db = Mock()
@@ -99,7 +99,7 @@ class PicksTests(unittest.TestCase):
         sign.assert_called_once()
         self.assertEqual([item["photo_url"] for item in clothes], ["zero", None, "two"])
         self.assertEqual([item["clothing_type"] for item in clothes], [None, "셔츠", "셔츠"])
-        self.assertEqual([item["storage_location"] for item in clothes], [None, "3", "32"])
+        self.assertEqual([item["storage_location"] for item in clothes], [None, "3", "8"])
 
     def test_each_request_opens_only_its_own_closet(self):
         main, mine = uuid4(), uuid4()
