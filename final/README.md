@@ -203,3 +203,16 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [`ClosetCam/pi`의 설명](../ClosetCam/pi/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
 
 문 카메라 모델에는 비상업 조건의 공개 데이터로 만든 것이 섞여 있습니다. 상업적으로 쓰기 전에 [`ClosetCam/README.md`의 사용 조건](../ClosetCam/README.md#사용-조건)을 확인하세요.
+
+## 참고: 로컬 모델 시험 사이트
+
+**참고용입니다. 이 폴더에는 들어 있지 않고, 최종본은 OpenAI를 씁니다.** 옛 PC에서 비서와 음성만 OpenAI 대신 PC 안의 모델로 돌려 본 시험 사이트(포트 8010)가 쓴 것입니다.
+
+| 하는 일 | 시험 사이트 | 최종본 |
+|---|---|---|
+| 비서(말 알아듣고 할 일 정하기) | **Qwen3.5-9B** Q4_K_M ([`unsloth/Qwen3.5-9B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF), 5.3 GB), llama.cpp `llama-server`(Vulkan) | `gpt-5.6` |
+| 받아쓰기 | **cohere-transcribe-2.0-nano** ([`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), 0.9 GB), CPU | `gpt-transcribe` |
+| 목소리 | **Supertonic 3** ([`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3), 0.4 GB), 목소리 F1, CPU | 실시간 대화 `gpt-live-1.1` |
+| 코디 추천, 옷 등록 | 로컬로 바꾸지 않음(OpenAI 그대로) | OpenAI |
+
+옷장 문장 82개로 비교(2026-12-11, Radeon RX 580 8 GB): `gpt-5.6` 80개 맞음·보통 1.7초, Qwen3.5-9B 77개 맞음·보통 2.9초. gemma-4-26B도 80개를 맞혔지만 4~5초로 느려 빠른 9B를 골랐습니다. 듣기와 말하기를 동시에 하는 한국어 로컬 모델은 이 그래픽카드로 돌릴 수 없어 받아쓰기 → 비서 → 목소리로 이었습니다.
