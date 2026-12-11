@@ -65,7 +65,7 @@ def search_area(img, guide=config.GUIDE_BOX, guide_portrait=config.GUIDE_BOX_POR
 
 @dataclass
 class StepState:
-    status: str                  # idle | waiting | holding | captured | wrong_view | done
+    status: str                  # idle | waiting | holding | captured | done
     message: str                 # 화면에 띄울 안내 문구
     hint: str = ""               # 통과하지 못한 이유
     target: str | None = None    # 지금 찍어야 하는 방향. 끝났으면 None
@@ -80,19 +80,19 @@ class RegistrationSession:
 
     start()를 부르기 전에는 화면만 보여 주고 아무것도 저장하지 않는다. 옷을 들기 전에
     입고 있는 옷이 등록되는 것을 막기 위해서다.
-    가중치 파일이 없는 분류 단계는 건너뛴다. check_view, use_category 로 직접 끌 수도 있다.
+    분류 모델(weights/category.pt)이 없으면 종류 분류는 건너뛴다. use_category 로 직접 끌 수도 있다.
+    사진이 실제로 앞면인지 뒷면인지는 두 장을 다 찍은 뒤 LLM이 확인한다(apply_views).
     guide 는 안내선 위치(화면 대비 비율)이고, None 이면 안내선 없이 화면 전체에서 옷을 찾는다.
     세로로 긴 프레임이 들어오면 guide_portrait 를 대신 쓴다.
     clock 은 테스트에서 시간을 직접 넘기기 위한 인자다.
     """
 
-    def __init__(self, pipeline, views=config.VIEWS, check_view=True, use_category=True,
+    def __init__(self, pipeline, views=config.VIEWS, use_category=True,
                  guide=config.GUIDE_BOX, guide_portrait=config.GUIDE_BOX_PORTRAIT, clock=time.monotonic):
         self.pipeline = pipeline
         self.views = list(views)
         self.guide = guide
         self.guide_portrait = guide_portrait
-        self.check_view = check_view and pipeline.has("view")
         self.use_category = use_category and pipeline.has("category")
         self._clock = clock
 
@@ -103,7 +103,6 @@ class RegistrationSession:
         self._ready_since = None
         self._last_ready = 0.0
         self._hold_box = None    # 유지 시간을 세기 시작했을 때의 박스
-        self._rejects = 0
         self._resume_at = 0.0
         self._moved = True       # 직전 저장 뒤로 옷이 움직였는지. 첫 장은 확인할 것이 없다
         self._last_box = None    # 직전에 저장한 사진의 박스
@@ -199,20 +198,12 @@ class RegistrationSession:
         self._ready_since = None
 
         crop = crop_garment(area, det)
-        scores = None
-        if self.check_view:
-            seen, scores = self.pipeline.classifier("view").predict(crop)
-            wrong = seen != target and scores[seen] >= config.VIEW_REJECT_CONF
-            if wrong and self._rejects < config.VIEW_MAX_REJECTS:
-                self._rejects += 1
-                return self._state("wrong_view", f"{config.KOREAN[seen]}으로 보입니다. {prompt}", box=box)
-
-        # 방향 라벨은 모델 예측이 아니라 안내한 순서를 따른다. 예측 확률은 view_scores 에 남긴다
+        # 방향 라벨은 안내한 순서를 따른다. 실제로 그 면이 찍혔는지는 두 장을 다 찍은 뒤 LLM이 확인한다.
         # results 는 늘 views 순서(앞면, 뒷면)로 둔다. 한 면만 다시 찍을 때는 중간에 끼워 넣는다
-        self._rejects, self._notice = 0, ""
+        self._notice = ""
         self._latest = sum(self.views.index(r.view) < self.views.index(target) for r in self.results)
         self.results.insert(self._latest, Result(image=crop, ready=True, reason="ok", view=target,
-                                                 view_scores=scores, box=box, conf=det.conf))
+                                                 box=box, conf=det.conf))
         self.frames.insert(self._latest, img)
         self._resume_at = now + config.CAPTURE_COOLDOWN
         self._moved, self._last_box, self._away_since = False, det.box, None

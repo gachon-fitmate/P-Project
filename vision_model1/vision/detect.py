@@ -62,11 +62,6 @@ class GarmentDetector:
             ))
         return detections
 
-    def detect_one(self, image, pick=config.PICK):
-        """등록 대상 한 벌만 고른다. 후보가 없으면 None."""
-        img = load_image(image)
-        return pick_target(self.detect(img), img.size, pick)
-
 
 def _area(box):
     x1, y1, x2, y2 = box

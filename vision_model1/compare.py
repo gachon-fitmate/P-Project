@@ -16,7 +16,10 @@
     python compare.py --versions resnet gpt         # 일부만
     python compare.py --weights 다른폴더            # 다른 폴더의 분류 모델로
     python compare.py --src data/crops --cropped    # 이미 오려 둔 사진으로
-    python compare.py --src data/crops --cropped --held-out   # 학습에 쓰지 않은 옷만
+    python compare.py --src data/crops --cropped --only 46-75 --weights out/person_split/mixed
+                                                    # 학습에서 뺀 옷(vision.train --exclude)만
+    python compare.py --src data/crops --cropped --only 46-75 --versions resnet_public resnet --no-llm
+                                                    # 분류 모델끼리만 (LLM을 부르지 않아 비용이 없다)
 
 방법별 종류 정확도, 걸린 시간, 토큰 수를 표로 출력하고 out/compare/<실행 시각>/ 에 남긴다.
 Langfuse 키가 있으면 옷 한 벌 × 방법 하나를 기록 하나로 묶고, 맞혔는지를 점수로 붙인다.
@@ -31,7 +34,7 @@ from pathlib import Path
 
 from vision import config, llm
 from vision.crop import crop_garment
-from vision.dataset import load_image, scan, split_by_garment
+from vision.dataset import garment_number, load_image, parse_numbers, scan
 from vision.detect import pick_ready
 from vision.pipeline import Pipeline, Result, merge_category
 from vision.session import search_area
@@ -55,7 +58,12 @@ def category_by(version):
 
 
 def label(version, backend):
-    """표에 쓸 방법 이름. 종류를 정하는 쪽과 속성을 추출하는 쪽이 다르면 둘을 이어 쓴다."""
+    """표에 쓸 방법 이름. 종류를 정하는 쪽과 속성을 추출하는 쪽이 다르면 둘을 이어 쓴다.
+
+    backend 가 None 이면 속성을 추출하지 않은 것이다 (--no-llm).
+    """
+    if backend is None:
+        return NAMES[version]
     attrs_by = llm.category_source(backend)
     return NAMES[version] if version == attrs_by else f"{NAMES[version]} → {NAMES[attrs_by]}"
 
@@ -73,25 +81,16 @@ def capture(pipeline, path, view):
     return Result(image=crop_garment(area, det), ready=ready, reason=reason, view=view, conf=det.conf)
 
 
-def held_out(crops, val_ratio, seed):
-    """vision.train 이 검증용으로 떼어 두는 옷의 폴더 이름.
-
-    학습과 같은 크롭 폴더, 같은 비율, 같은 시드로 나누므로 학습에 들어가지 않은 옷이 그대로 나온다.
-    """
-    _, val = split_by_garment(scan(crops), val_ratio, seed)
-    return {s.garment for s in val}
-
-
 def load_garments(src, pipeline=None, only=None):
     """옷마다 방향별로 한 장씩 골라 처리 결과로 만든다. [(옷 폴더 이름, 정답 종류, [Result])]
 
     pipeline 을 주면 원본 프레임으로 보고 오려 내고, 주지 않으면 이미 오려 둔 사진으로 보고 그대로 쓴다.
     한 방향에 여러 장이 있으면 가장 나중에 찍은 것을 쓴다. 옷을 찾지 못한 사진이 있는 옷은 뺀다.
-    only(옷 폴더 이름 모음)를 주면 그 옷만 쓴다.
+    only(옷 번호 모음)를 주면 그 번호의 옷만 쓴다.
     """
     picked = {}
     for s in scan(src):
-        if only is not None and s.garment not in only:
+        if only is not None and garment_number(s.garment) not in only:
             continue
         # scan 은 파일 이름 순으로 돌려주고 파일 이름은 촬영 시각이라, 뒤에 온 것이 나중에 찍은 것이다
         picked.setdefault(s.garment, {"category": s.category, "views": {}})["views"][s.view] = s.path
@@ -156,8 +155,11 @@ def view_result(results, seen):
     return "모름" if None in seen else "맞음"
 
 
-def run_version(version, results, pipeline, backend):
-    """한 가지 방법으로 옷 한 벌을 분석하고 표 한 줄에 들어갈 값을 돌려준다."""
+def run_version(version, results, pipeline, backend, use_llm=True):
+    """한 가지 방법으로 옷 한 벌을 분석하고 표 한 줄에 들어갈 값을 돌려준다.
+
+    use_llm 이 아니면 분류 모델의 답만 보고 LLM은 부르지 않는다 (분류 모델 방법만 가능).
+    """
     calls, seen = [], []
     started = time.perf_counter()
     category_seconds = None
@@ -172,6 +174,11 @@ def run_version(version, results, pipeline, backend):
             if observation:
                 observation.update(output={"category": merge_category(results),
                                            "scores": [r.category_scores for r in results]})
+        if not use_llm:
+            return {"category": merge_category(results), "category_seconds": category_seconds,
+                    "total_seconds": category_seconds,
+                    **{f"{name}_{key}": 0 for name in config.LLM_BACKENDS
+                       for key in ("input_tokens", "output_tokens")}}
 
     # 등록할 때와 같은 질문을 보내려고 방향도 함께 묻는다. 답은 기록만 하고 사진 순서는 바꾸지 않는다
     on_views = (lambda views: seen.extend(views) or "ok") if config.LLM_CHECK_VIEWS else None
@@ -248,21 +255,25 @@ def main():
                    help="속성 추출에 쓸 LLM")
     p.add_argument("--weights", default=str(config.WEIGHT_DIR), help="분류 모델 가중치 폴더")
     p.add_argument("--out", default=str(config.ROOT / "out" / "compare"))
-    p.add_argument("--held-out", action="store_true",
-                   help="학습에 쓰지 않은 옷만 비교한다 (vision.train 이 검증용으로 떼어 두는 옷)")
-    p.add_argument("--crops", default=str(config.CROP_DIR), help="--held-out: 학습에 쓴 크롭 폴더")
-    p.add_argument("--val-ratio", type=float, default=0.2, help="--held-out: vision.train 에 준 값과 같게")
-    p.add_argument("--seed", type=int, default=0, help="--held-out: vision.train 에 준 값과 같게")
+    p.add_argument("--only", default="",
+                   help="이 번호의 옷만 비교한다. vision.train --exclude 로 학습에서 뺀 옷을 준다. 예) 46-75")
+    p.add_argument("--no-llm", action="store_true",
+                   help="분류 모델 방법(resnet_public, resnet)의 종류만 보고 LLM은 부르지 않는다")
     args = p.parse_args()
 
     pipeline = Pipeline(args.weights)
+    pipelines = dict.fromkeys(VERSIONS, pipeline)
+    if not (Path(args.weights) / f"{CLASSIFIERS['resnet_public']}.pt").exists():
+        # 추가 학습 전 모델은 어느 폴더의 모델과 비교하든 같으므로, 없으면 weights/ 의 것을 쓴다
+        pipelines["resnet_public"] = Pipeline(config.WEIGHT_DIR)
     # 가중치 파일이 없는 분류 모델은 비교에서 뺀다
-    versions = [v for v in args.versions if v not in CLASSIFIERS or pipeline.has(CLASSIFIERS[v])]
+    versions = [v for v in args.versions if v not in CLASSIFIERS or pipelines[v].has(CLASSIFIERS[v])]
+    if args.no_llm:
+        versions = [v for v in versions if v in CLASSIFIERS]
 
-    only = None
-    if args.held_out:
-        only = held_out(args.crops, args.val_ratio, args.seed)
-        print(f"학습에 쓰지 않은 옷 {len(only)}벌만 비교합니다: {', '.join(sorted(only))}")
+    only = parse_numbers(args.only) or None
+    if only:
+        print(f"옷 번호 {args.only} 만 비교합니다")
     garments = load_garments(args.src, None if args.cropped else pipeline, only)
     if not garments or not versions:
         raise SystemExit(f"비교할 사진이나 방법이 없습니다: {args.src}")
@@ -276,17 +287,19 @@ def main():
             r.image.save(out / "crops" / f"{name}_{r.view}.jpg", quality=95)
 
     # 첫 옷에서 모델과 라이브러리를 올리는 시간이 섞이지 않게 미리 불러 둔다
-    llm.make_client(args.llm_backend)
     for version in versions:
         if version in CLASSIFIERS:
-            pipeline.classifier(CLASSIFIERS[version]).predict(garments[0][2][0].image)
-    try:
-        for version in versions:
-            llm.warm_up(args.llm_backend, category_by(version))
-    except OSError as e:
-        raise SystemExit(f"소형 모델을 불러올 수 없습니다. Ollama가 켜져 있는지 확인하세요 ({e})")
+            pipelines[version].classifier(CLASSIFIERS[version]).predict(garments[0][2][0].image)
+    if not args.no_llm:
+        llm.make_client(args.llm_backend)
+        try:
+            for version in versions:
+                llm.warm_up(args.llm_backend, category_by(version))
+        except OSError as e:
+            raise SystemExit(f"소형 모델을 불러올 수 없습니다. Ollama가 켜져 있는지 확인하세요 ({e})")
 
     run_id = f"compare-{stamp}"
+    shown = None if args.no_llm else args.llm_backend   # 표에 쓸 방법 이름을 정할 때만 쓴다
     rows = []
     for i, (name, truth, results) in enumerate(garments, start=1):
         print(f"[{i}/{len(garments)}] {name} (정답 {config.KOREAN[truth]}, 사진 {len(results)}장)")
@@ -295,7 +308,8 @@ def main():
             row.update(garment=name, truth=truth, version=version, correct=False)
             with trace(run_id, version, name, truth) as root:
                 try:
-                    row.update(run_version(version, results, pipeline, args.llm_backend))
+                    row.update(run_version(version, results, pipelines[version], args.llm_backend,
+                                           not args.no_llm))
                     row["correct"] = row["category"] == truth
                 except Exception as e:   # 한 번의 호출 실패로 나머지 비교까지 멈추지 않게 한다
                     row["error"] = f"{type(e).__name__}: {e}"
@@ -306,15 +320,15 @@ def main():
                                          data_type="BOOLEAN",
                                          comment=f"정답 {config.KOREAN[truth]}, 답 {config.KOREAN[row['category']]}")
             if row["error"]:
-                print(f"    {label(version, args.llm_backend)}: 실패 ({row['error']})")
+                print(f"    {label(version, shown)}: 실패 ({row['error']})")
             else:
                 print("    {}: {} {}  종류 {:.2f}초 / 전체 {:.2f}초".format(
-                    label(version, args.llm_backend), config.KOREAN[row["category"]],
+                    label(version, shown), config.KOREAN[row["category"]],
                     "O" if row["correct"] else "X", row["category_seconds"], row["total_seconds"]))
             rows.append(row)
     llm.flush()
 
-    table = summarize(rows, versions, args.llm_backend)
+    table = summarize(rows, versions, shown)
     print()
     print_table(table)
     write_csv(out / "results.csv", rows, COLUMNS)

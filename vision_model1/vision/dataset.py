@@ -61,6 +61,30 @@ def scan(root):
     return samples
 
 
+def garment_number(garment):
+    """옷 폴더 이름(<번호>_<종류>)의 번호. 번호가 없으면 None."""
+    match = re.match(r"(\d+)_", garment)
+    return int(match.group(1)) if match else None
+
+
+def parse_numbers(text):
+    """'1-5,46-75' 처럼 적은 옷 번호를 집합으로 바꾼다. 비어 있으면 빈 집합."""
+    numbers = set()
+    for part in (text or "").replace(" ", "").split(","):
+        if not part:
+            continue
+        first, _, last = part.partition("-")
+        if not first.isdigit() or (last and not last.isdigit()):
+            raise ValueError(f"옷 번호는 3, 1-5, 1-5,46-75 처럼 적는다: {text}")
+        numbers.update(range(int(first), int(last or first) + 1))
+    return numbers
+
+
+def with_numbers(samples, numbers, keep=True):
+    """옷 번호가 numbers 에 드는 샘플만(keep=False 면 드는 것을 뺀 나머지만) 남긴다."""
+    return [s for s in samples if (garment_number(s.garment) in numbers) == keep]
+
+
 def next_garment(category, roots=(config.RAW_DIR, config.CROP_DIR)):
     """새로 추가할 옷의 폴더 이름. 이미 있는 <번호>_<종류> 폴더의 가장 큰 번호 다음 번호를 붙인다."""
     numbers = [int(match.group(1))
@@ -132,14 +156,11 @@ def build_transform(img_size=config.IMG_SIZE, train=False):
 
 
 class GarmentDataset(Dataset):
-    """task가 'category'면 종류, 'view'면 방향을 정답으로 돌려준다."""
+    """종류(상의/하의/외투)를 정답으로 돌려준다."""
 
-    def __init__(self, samples, task, img_size=config.IMG_SIZE, train=False):
-        if task not in ("category", "view"):
-            raise ValueError(f"task는 category 또는 view여야 한다: {task}")
-        self.task = task
-        self.classes = config.CATEGORIES if task == "category" else config.VIEWS
-        self.samples = [s for s in samples if getattr(s, task) is not None]
+    def __init__(self, samples, img_size=config.IMG_SIZE, train=False):
+        self.classes = config.CATEGORIES
+        self.samples = [s for s in samples if s.category is not None]
         self.transform = build_transform(img_size, train)
 
     def __len__(self):
@@ -148,5 +169,4 @@ class GarmentDataset(Dataset):
     def __getitem__(self, i):
         s = self.samples[i]
         x = self.transform(load_image(s.path))
-        y = self.classes.index(getattr(s, self.task))
-        return x, torch.tensor(y)
+        return x, torch.tensor(self.classes.index(s.category))

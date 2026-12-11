@@ -1,15 +1,17 @@
-torch
-torchvision
-ultralytics>=8.4
-opencv-python
-pillow
-numpy
-openai
-supabase>=2
-python-dotenv
-langfuse
-fastapi
-uvicorn[standard]
-cryptography
+# 개발 PC(파이썬 3.13)에 설치되어 동작을 확인한 버전
+# GPU로 학습하려면 torch, torchvision 을 PyTorch 안내에 따라 CUDA 판으로 먼저 설치한다
+torch==2.14.0
+torchvision==0.29.0
+ultralytics==8.4.220
+opencv-python==5.1.0.95
+pillow==13.0.0
+numpy==2.5.5
+openai==3.60.0
+supabase==2.34.1
+python-dotenv==1.2.4
+langfuse==5.2.0
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+cryptography==50.0.2
 # YOLOE가 텍스트 프롬프트를 임베딩할 때 필요
 clip @ git+https://github.com/ultralytics/CLIP.git

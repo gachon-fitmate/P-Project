@@ -9,7 +9,7 @@
     python demo_webcam.py --db                         # 촬영이 끝나면 팀 DB에 등록
     python demo_webcam.py --no-guide                   # 안내선 없이 화면 전체에서 옷을 찾기
 
-분류 가중치(weights/view.pt, weights/category.pt)가 없으면 해당 단계는 건너뛴다.
+분류 가중치(weights/category.pt)가 없으면 분류 모델의 종류 분류는 건너뛴다.
 --llm 을 쓰려면 OPENAI_API_KEY 환경변수가, --db 를 쓰려면 .env 에 Supabase 접속 값이 있어야 한다.
 .env 에 Langfuse 키가 있으면 LLM 호출 기록이 Langfuse에 남는다.
 소형 모델을 쓰려면 Ollama가 실행 중이고 config.LLM_BACKENDS 에 적힌 모델이 받아져 있어야 한다.
@@ -41,8 +41,7 @@ FONT_PATHS = [
     "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
 ]
 SHORT = {"front": "앞", "back": "뒤"}
-BOX_COLORS = {"holding": (40, 200, 90), "captured": (40, 200, 90), "done": (40, 200, 90),
-              "wrong_view": (230, 60, 60)}
+BOX_COLORS = {"holding": (40, 200, 90), "captured": (40, 200, 90), "done": (40, 200, 90)}
 
 
 def load_font(size):

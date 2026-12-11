@@ -1,7 +1,7 @@
 """등록 사진을 탐지 → 크롭 → 분류 순서로 처리한다.
 
-    # 촬영 원본을 학습용 크롭으로 변환
-    python -m vision.pipeline crop --src data/raw --dst out/crops
+    # 촬영 원본을 학습용 크롭으로 변환 (기본: data/raw → out/crops. data/crops 를 덮어쓰지 않는다)
+    python -m vision.pipeline crop
 
     # 폰으로 찍은 사진을 학습 데이터로 가져오기 (원본 정리 + 크롭)
     python -m vision.pipeline add 사진폴더
@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw
 from . import config
 from .crop import crop_garment
 from .dataset import IMG_EXT, load_image, next_garment, scan
-from .detect import GarmentDetector, check_ready, pick_ready
+from .detect import GarmentDetector, pick_ready
 
 
 @dataclass
@@ -34,7 +34,6 @@ class Result:
     category: str | None = None
     view: str | None = None
     category_scores: dict | None = None
-    view_scores: dict | None = None
     box: tuple | None = None
     conf: float | None = None
 
@@ -55,28 +54,29 @@ class Pipeline:
             self._detector = GarmentDetector(device=self.device)
         return self._detector
 
-    def has(self, task):
-        """분류 가중치 파일이 있는지 확인한다. 없으면 건너뛴다는 사실을 한 번만 알린다."""
-        path = self.weight_dir / f"{task}.pt"
+    def has(self, name):
+        """분류 가중치 파일(<weight_dir>/<name>.pt)이 있는지 확인한다. 없으면 건너뛴다는 사실을 한 번만 알린다."""
+        path = self.weight_dir / f"{name}.pt"
         if path.exists():
             return True
-        if task not in self._missing:
-            self._missing.add(task)
-            print(f"[pipeline] {path} 없음 → {task} 분류를 건너뜁니다")
+        if name not in self._missing:
+            self._missing.add(name)
+            print(f"[pipeline] {path} 없음 → 이 분류 모델을 쓰는 단계를 건너뜁니다")
         return False
 
-    def classifier(self, task):
-        if task not in self._classifiers:
+    def classifier(self, name):
+        """<weight_dir>/<name>.pt 분류 모델. 처음 부를 때 한 번만 불러온다."""
+        if name not in self._classifiers:
             from .classifier import Classifier
 
-            path = self.weight_dir / f"{task}.pt"
+            path = self.weight_dir / f"{name}.pt"
             if not path.exists():
                 raise FileNotFoundError(
-                    f"{path} 가 없습니다. 먼저 python -m vision.train --task {task} 로 학습하세요.")
-            self._classifiers[task] = Classifier(path, self.device)
-        return self._classifiers[task]
+                    f"{path} 가 없습니다. python -m vision.train 으로 학습한 뒤 이 위치로 옮기세요.")
+            self._classifiers[name] = Classifier(path, self.device)
+        return self._classifiers[name]
 
-    def run(self, image, use_crop=True, remove_bg=True, use_category=True, use_view=True):
+    def run(self, image, use_crop=True, remove_bg=True, use_category=True):
         """사진 한 장을 처리한다.
 
         각 단계는 인자로 끌 수 있다. 단계별 기여도를 비교하는 실험에서는 같은 사진을
@@ -86,8 +86,7 @@ class Pipeline:
         result = Result(image=img, ready=True, reason="ok")
 
         if use_crop:
-            det = self.detector.detect_one(img)
-            result.ready, result.reason = check_ready(det, img.size)
+            det, result.ready, result.reason = pick_ready(self.detector.detect(img), img.size)
             if det is None:
                 return result
             result.box, result.conf = det.box, det.conf
@@ -95,8 +94,6 @@ class Pipeline:
 
         if use_category and self.has("category"):
             result.category, result.category_scores = self.classifier("category").predict(result.image)
-        if use_view and self.has("view"):
-            result.view, result.view_scores = self.classifier("view").predict(result.image)
         return result
 
     def run_garment(self, images, **switches):
@@ -117,18 +114,22 @@ def merge_category(results):
 
 
 def crop_dataset(src, dst, remove_bg=True):
-    """촬영 원본 폴더를 같은 구조의 크롭 폴더로 변환한다. 옷을 못 찾은 사진은 건너뛴다."""
+    """촬영 원본 폴더를 같은 구조의 크롭 폴더로 변환한다. 옷을 못 찾은 사진은 건너뛴다.
+
+    옷은 폰 사진을 가져올 때(add_photos)와 같은 방법으로 고른다. 촬영 기준을 통과한 후보가
+    있으면 그중에서 고르므로, 화면 끝에 걸친 입고 있는 옷이 잘려 나오지 않는다.
+    """
     src, dst = Path(src), Path(dst)
     detector = GarmentDetector()
     saved, missed, not_ready = 0, [], 0
 
     for s in scan(src):
         img = load_image(s.path)
-        det = detector.detect_one(img)
+        det, ready, _ = pick_ready(detector.detect(img), img.size)
         if det is None:
             missed.append(str(s.path.relative_to(src)))
             continue
-        if not check_ready(det, img.size)[0]:
+        if not ready:
             not_ready += 1
         out = (dst / s.path.relative_to(src)).with_suffix(".jpg")
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -232,7 +233,8 @@ def main():
 
     c = sub.add_parser("crop", help="촬영 원본을 학습용 크롭으로 변환")
     c.add_argument("--src", default=str(config.RAW_DIR))
-    c.add_argument("--dst", default=str(config.CROP_DIR))
+    # 기본값을 data/crops 로 두면 촬영할 때 모아 둔 크롭을 덮어쓰므로 out/ 에 받는다
+    c.add_argument("--dst", default=str(config.ROOT / "out" / "crops"))
     c.add_argument("--keep-bg", action="store_true", help="배경을 지우지 않고 박스만 자른다")
 
     a = sub.add_parser("add", help="폰으로 찍은 사진을 학습 데이터로 가져오기")
@@ -245,7 +247,6 @@ def main():
     r.add_argument("--no-crop", action="store_true")
     r.add_argument("--keep-bg", action="store_true")
     r.add_argument("--no-category", action="store_true")
-    r.add_argument("--no-view", action="store_true")
 
     args = p.parse_args()
     if args.cmd == "crop":
@@ -259,10 +260,10 @@ def main():
     results = pipe.run_garment(
         args.images,
         use_crop=not args.no_crop, remove_bg=not args.keep_bg,
-        use_category=not args.no_category, use_view=not args.no_view,
+        use_category=not args.no_category,
     )
     for i, (path, res) in enumerate(zip(args.images, results), start=1):
-        print(f"{path}: ready={res.ready} ({res.reason}) category={res.category} view={res.view}")
+        print(f"{path}: ready={res.ready} ({res.reason}) category={res.category}")
         if args.save:
             out = Path(args.save)
             out.mkdir(parents=True, exist_ok=True)
