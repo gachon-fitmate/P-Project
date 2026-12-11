@@ -36,6 +36,15 @@ python3 pi_cam.py <서버 IP> <key>     # 옷장이 왼쪽이면 --side left, �
 서버가 옷의 칸(`clothes.storage_location`, 1~8)을 알려 주면 그 칸의 LED를 켭니다: 서버 → 파이(무선) → ESP32(USB 시리얼) → NeoPixel.
 - 배선: 칸마다 NeoPixel(WS2812B) 모듈 1개, 1번 칸부터 8번 칸까지 `DOUT → DIN`, `5V OUT+ → 5V IN+`, `GND → GND`로 이음. 1번 칸의 DIN ← ESP32 **GPIO16**(330Ω 거쳐), 5V IN+ ← ESP32 5V(VIN), GND ← ESP32 GND. 이은 순서가 곧 칸 번호
 - ESP32: MicroPython(v1.29.0, `ESP32_GENERIC`) 위에 `esp_led/main.py`를 `main.py`로 넣음. 한 줄 명령: `L3 ON 10 00AAFF`(3번 칸 10초, 색 생략하면 흰색, 0초면 계속), `L3 OFF`, `ALL OFF`, `PING` → `OK L3 ON` 등. 밝기는 64/255로 제한. 넣는 법은 `pi/README.md`
+- **2핀 단색 LED를 쓸 때**: `esp_led/main.py` 대신 `esp_led_2pin/main.py`를 `main.py`로 넣음. 명령과 답이 같아서 파이·서버·화면은 그대로. 색은 무시하고, 밝기는 저항으로 정해짐. `test_led_2pin.py`가 `pi_led.py`의 실제 통신 코드와 물려 시험함(하드웨어 없이)
+
+  | 칸 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+  |---|---|---|---|---|---|---|---|---|
+  | ESP32 GPIO | 23 | 25 | 26 | 27 | 32 | 33 | 13 | 14 |
+
+  - 이 순서는 아두이노 시험 코드의 것. 실제 배선에서 **1번·2번·5번 칸은 확인함**(12-11, 켠 칸에 불이 들어옴), **나머지 다섯 칸은 아직**. 다르면 파일 맨 위 `PINS`만 고침
+  - LED마다: GPIO → 저항(220~330Ω) → 긴 다리(+), 짧은 다리(−) → GND. 3V3 쪽에 이었으면 `ON = 0`
+  - GPIO14(8번 칸)는 켜질 때 칩이 잠깐 신호를 내보내 깜빡일 수 있음
 - 파이: `python3 pi_led.py <서버 IP> <key>` — 파이가 서버의 `/ws/led`에 먼저 붙어 기다리고(서버가 파이로 들어올 필요 없음), 끊기면 2→30초 간격으로 다시 붙음. ESP 포트는 한 번 열어 계속 잡음. 서버 없이 시험: `python3 pi_led.py --test 3`
 - 서버(`camweb.py`): `POST /api/led` (form: `key`, `slot` 1~8, `secs`(기본 10, 0이면 끌 때까지), `color` RRGGBB, `on=0`이면 끔, `all_off=1`이면 전부 끔) → `{"ok": true, "reply": "OK L3 ON"}`(ESP의 실제 답). 파이가 안 붙어 있으면 503, 5초 안에 답이 없으면 504
 - `test_led.py`가 가짜 파이·가짜 LED로 셋 다 시험합니다(2026-12-03 실제 파이·ESP로 `/api/led` → `OK L3 ON` 확인, LED 배선 전).
@@ -137,7 +146,8 @@ scp -r fitmate-admin@<파이 주소>:fitmate/incam models/incam
 | `test_pi_cam.py` | 문 자석 센서 → 카메라 켜기/끄기 판단 시험(파이 없이), `python test_pi_cam.py` |
 | `pi_led.py` | 옷장 LED: 서버 `/ws/led` → 파이 → ESP32(USB 시리얼) |
 | `esp_led/main.py` | ESP32 MicroPython 펌웨어: 칸 1~8 NeoPixel을 한 줄 명령으로 켜고 끔 |
-| `test_led.py` | `/api/led`·`pi_led`·ESP 펌웨어 시험(하드웨어 없이), `python test_led.py` |
+| `esp_led_2pin/main.py` | 위와 같은 명령, 2핀 단색 LED 8개를 GPIO 하나씩으로 켜고 끔 |
+| `test_led.py`, `test_led_2pin.py` | `/api/led`·`pi_led`·ESP 펌웨어 시험(하드웨어 없이), `python test_led.py` |
 | `pi/` | 파이 5 접속(`key_setup.ps1`)·환경(`setup.sh`)·모델 속도 측정(`bench.py`, `bench_pair.py`)·센서 배선·ESP32 펌웨어 넣기, `pi/README.md` |
 
 ### 조각 전처리와 비교 (자세히)

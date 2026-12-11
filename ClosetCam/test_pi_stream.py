@@ -114,8 +114,29 @@ def test_light_off_at_once():
     asyncio.run(main())
 
 
+def test_no_camera():
+    """--cam none: the door still goes out, with a black picture"""
+    shut = {"v": True}
+    grab = pi_stream.Grab("none", pi_stream.Gate(pi_stream.Door(lambda: shut["v"], debounce=.1, tail=.1)))
+
+    def till(state):
+        end = time.time() + 3
+        while grab.state != state:
+            assert time.time() < end, (grab.state, state)
+            time.sleep(.02)
+    till("closed")
+    shut["v"] = False
+    till("send")
+    time.sleep(.3)
+    im = pi_stream.cv2.imdecode(np.frombuffer(grab.jpg, np.uint8), pi_stream.cv2.IMREAD_COLOR)
+    assert im.shape == (540, 960, 3) and im.max() < 5, im.shape
+    shut["v"] = True
+    till("closed")
+
+
 if __name__ == "__main__":
     test_gate()
     test_only_door()
     test_light_off_at_once()
+    test_no_camera()
     print("ok")
