@@ -20,7 +20,7 @@
     /* 카메라 영상 위에 그리는 색 */
     --chalk: #ffffff;       /* 안내선 */
     --hold: #6fd88a;        /* 저장까지 세는 중 */
-    --stop: #c2412f;        /* 잘못된 방향, 오류 */
+    --stop: #c2412f;        /* 오류 */
   }
   * { box-sizing: border-box; }
   html { font-size: clamp(14px, 2.2vmin, 24px); }
@@ -195,10 +195,12 @@ const mirror = !useBack;                           // 화면 쪽 카메라는 �
 const MAX_SIDE = 1280;                             // 보내는 사진의 긴 변. 저장되는 등록 사진의 해상도가 된다
 const IDLE_SEND_GAP = 300;                         // 촬영 중이 아닐 때 사진을 보내는 간격(ms)
 const REPLY_TIMEOUT = 3000;                        // 이 시간 안에 답이 없으면 다시 보낸다(ms)
+// 다른 화면(ClosetVoice 사이트) 안에 들어가 있으면 전체 화면은 그 사이트가 맡고, 끝낸 뒤 갈 곳도 그 사이트가 정한다
+const embedded = window.parent !== window;
 
 const theme = getComputedStyle(document.documentElement);
 const color = (name) => theme.getPropertyValue(name).trim();
-const CHALK = color('--chalk'), HOLD = color('--hold'), STOP = color('--stop');
+const CHALK = color('--chalk'), HOLD = color('--hold');
 const SHADE = 'rgba(36, 58, 53, .5)';
 // 결과 화면에서 색 이름 옆에 찍어 주는 점
 const SWATCHES = {
@@ -325,7 +327,7 @@ function draw() {
 }
 
 function drawGuide(w, h) {
-  const accent = state.status === 'wrong_view' ? STOP : state.status === 'holding' ? HOLD : CHALK;
+  const accent = state.status === 'holding' ? HOLD : CHALK;
   let center = [w / 2, h / 2], size = Math.min(w, h);
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
@@ -437,13 +439,16 @@ function command(type) {
 
 $('start').addEventListener('click', () => {
   // 주소창을 숨기고 화면이 꺼지지 않게 한다. 둘 다 사용자가 누른 직후에만 허용되는 기능이다
-  document.documentElement.requestFullscreen?.().catch(() => {});
+  if (!embedded) document.documentElement.requestFullscreen?.().catch(() => {});
   navigator.wakeLock?.request('screen').catch(() => {});
   command('start');
 });
 $('next').addEventListener('click', () => command('start'));
 $('reset').addEventListener('click', () => command('reset'));
-$('finish').addEventListener('click', () => command('reset'));
+$('finish').addEventListener('click', () => {
+  if (embedded) window.parent.postMessage({ type: 'fitmate:finish' }, location.origin);
+  else command('reset');
+});
 
 // 안내 문구의 높이가 바뀌면 세로 화면의 영상 위치도 따라 맞춘다
 new ResizeObserver(() => {
