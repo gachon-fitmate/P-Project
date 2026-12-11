@@ -1,0 +1,24 @@
+{
+  "slot_layout": "hanger_live_slots.json",
+  "hook_weights": "models/detect5.pt",
+  "state_weights": "models/classify-3.pt",
+  "endpoint": null,
+  "camera": {
+    "backend": "v4l2",
+    "index": 0,
+    "width": 1280,
+    "height": 720
+  },
+  "door": {
+    "source": "pinctrl",
+    "gpio": 18,
+    "debounce_seconds": 0.2
+  },
+  "hook_conf": 0.60,
+  "hook_imgsz": 640,
+  "min_state_score": 0.70,
+  "crop_width": 0.10,
+  "crop_height": 0.55,
+  "arrival_seconds": 2.0,
+  "state_confirm_frames": 3
+}
