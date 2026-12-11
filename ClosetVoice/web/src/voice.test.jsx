@@ -55,11 +55,14 @@ function fakePeer(){
  return peer;
 }
 const clothes=[{id:'t',name:'흰 셔츠',category:'top',storage_location:'3'},{id:'t2',name:'top-06',color:'회색',clothing_type:'맨투맨',category:'top',storage_location:'5'},{id:'b',name:'검정 바지',category:'bottom',storage_location:null}];
-const plan={reason:'단정해요.',top:{clothing_type:'셔츠',style:'단정',details:[]},bottom:{clothing_type:'바지',style:'단정',details:[]},outer:null};
+const plan={reason:'단정해요.',top:{clothing_type:'셔츠'},bottom:{clothing_type:'바지'},outer:null};
+// 완성된 코디 두 개. 옷 정보는 이름뿐이라 화면이 옷장 목록에서 채운다
+const outfits={plan,reason:'단정해요.',outfits:[{id:'o1',items:[clothes[0],clothes[2]].map(({id,name,category})=>({id,name,category,similarity:.9}))},{id:'o2',items:[clothes[1],clothes[2]].map(({id,name,category})=>({id,name,category,similarity:.8}))}]};
+const listed='코디 2개를 찾았어요. 1번 흰 셔츠, 검정 바지. 2번 회색 맨투맨, 검정 바지. 몇 번 코디로 할까요?';
 
 test('wake → move the closet → follow-up recommendation, with the mic off while speaking',async()=>{
  const strangers=[{garment:'U2',result:'확인필요',slot:null,since:'2026-12-10T22:06:00.000',crop:true,alike:['t2','gone','t']},{garment:'U1',result:'미등록',slot:4,since:'2026-12-10T22:05:00.000',crop:true,alike:[]}];
- const fetch=vi.fn(async url=>({ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:strangers}:url==='/hub/known'?(strangers.shift(),{ok:true}):url==='/hub/door'?{door:null}:url==='/hub/led'?{ok:true}:{plan,matches:{top:clothes.slice(0,2).map(({id,name,category})=>({id,name,category})),bottom:clothes.slice(2),outer:[]},selected_clothing:null}}));
+ const fetch=vi.fn(async url=>({ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:strangers}:url==='/hub/known'?(strangers.shift(),{ok:true}):url==='/hub/door'?{door:null}:url==='/hub/led'?{ok:true}:structuredClone(outfits)}));
  serve(fetch);
  const user=userEvent.setup();render(<App/>);await screen.findByText('2벌의 상의');
  const until=text=>waitFor(()=>expect(screen.getByText(text)).toBeTruthy());
@@ -71,13 +74,12 @@ test('wake → move the closet → follow-up recommendation, with the mic off wh
  expect(spoken.at(-1)).toBe('하의 1벌이에요.');
  await hear('내일 출근할 때 입을 옷 추천해줘');   // 다시 부르지 않고 이어서
  const says=line=>waitFor(()=>expect(spoken.at(-1)).toBe(line));
- await says('어울리는 옷을 찾았어요. 상의를 골라 주세요. 1번 흰 셔츠, 2번 회색 맨투맨.');await until('듣고 있어요');
- expect(JSON.parse(fetch.mock.calls.find(([url])=>url==='/api/picks')[1].body).query).toBe('내일 출근할 때 입을 옷 추천해줘');
- await hear('3번');await says('상의는 2번까지 있어요.');await until('듣고 있어요');
- await hear('1번');await says('하의를 골라 주세요. 1번 검정 바지.');await until('듣고 있어요');
+ await says(listed);await until('듣고 있어요');
+ expect(JSON.parse(fetch.mock.calls.find(([url])=>url==='/api/outfit')[1].body).query).toBe('내일 출근할 때 입을 옷 추천해줘');
+ await hear('3번');await says('코디는 2번까지 있어요.');await until('듣고 있어요');
  await hear('1번으로 할게');await says('흰 셔츠는 3번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
  expect(screen.getByRole('region',{name:'오늘의 코디'})).toBeTruthy();
- await hear('상의 2번으로 바꿔줘');await says('회색 맨투맨은 5번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');
+ await hear('2번으로 바꿔줘');await says('회색 맨투맨은 5번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');
  expect(fetch.mock.calls.filter(([url])=>url==='/hub/led').map(([,init])=>JSON.parse(init.body).slots)).toEqual([[3],[5]]);
  await until('듣고 있어요');await hear('등록 안 된 옷 있어?');
  await says('확인할 옷이 2벌 있어요. 1번 옷은 이미 등록된 옷인가요? 등록된 옷이야, 또는 새 옷이야라고 말씀해 주세요.');
@@ -104,12 +106,13 @@ test('like Siri: the assistant understands free speech, remembers the talk, acts
   {action:'none',say:'내일 아침은 2도라 꽤 추워요.'},
   {action:'find',say:'',clothes:['t','b']},
   {action:'recommend',say:'면접 코디를 찾아볼게요.',query:'내일 면접에 입을 편한 코디 추천해 줘'},
-  {action:'pick',say:'',picks:[{category:'top',number:2},{category:'bottom',number:1}]},
+  {action:'pick',say:'',picks:[{category:null,number:2}]},
+  {action:'retry',say:''},
   null,
   {action:'end',say:'네, 다음에 또 불러 주세요.'}];
  const fetch=vi.fn(async(url,init)=>{
   if(url==='/api/assistant'){asked.push(JSON.parse(init.body));const answer=answers.shift();return {ok:Boolean(answer),json:async()=>answer};}
-  return {ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:[]}:url==='/hub/led'?{ok:true}:{plan,matches:{top:clothes.slice(0,2).map(({id,name,category})=>({id,name,category})),bottom:clothes.slice(2),outer:[]},selected_clothing:null}};
+  return {ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:[]}:url==='/hub/led'?{ok:true}:structuredClone(outfits)};
  });
  serve(fetch);
  const user=userEvent.setup();render(<App/>);await screen.findByText('2벌의 상의');
@@ -120,10 +123,13 @@ test('like Siri: the assistant understands free speech, remembers the talk, acts
  await hear('흰 셔츠랑 검정 바지 좀 찾아 줄래');await says('흰 셔츠는 3번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
  expect(asked[1].messages.map(turn=>turn.role)).toEqual(['user','assistant','user']);   // 앞 대화를 함께 보낸다
  await hear('면접인데 편한 걸로 부탁해');await waitFor(()=>expect(spoken).toContain('면접 코디를 찾아볼게요.'));
- await says('어울리는 옷을 찾았어요. 상의를 골라 주세요. 1번 흰 셔츠, 2번 회색 맨투맨.');await until('듣고 있어요');
- expect(JSON.parse(fetch.mock.calls.find(([url])=>url==='/api/picks')[1].body).query).toBe('내일 면접에 입을 편한 코디 추천해 줘');
- await hear('맨투맨이랑 그 바지로 할게');await says('회색 맨투맨은 5번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
- expect(asked[3].screen).toContain('[추천 중] 상의 1번 흰 셔츠 2번 회색 맨투맨 / 하의 1번 검정 바지');
+ await says(listed);await until('듣고 있어요');
+ const sent=()=>fetch.mock.calls.filter(([url])=>url==='/api/outfit').map(([,init])=>JSON.parse(init.body));
+ expect(sent()[0].query).toBe('내일 면접에 입을 편한 코디 추천해 줘');
+ await hear('맨투맨 있는 걸로 할게');await says('회색 맨투맨은 5번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
+ expect(asked[3].screen).toContain('[추천 중] 1번 코디 흰 셔츠 + 검정 바지 / 2번 코디 회색 맨투맨 + 검정 바지 (다른 코디 3회 남음)');
+ await hear('다른 거 없어?');await waitFor(()=>expect(spoken).toContain('다른 코디를 찾아볼게요.'));await says(listed);await until('듣고 있어요');
+ expect(sent()[1].previous_attempts).toEqual([{plan,outfits:[['t','b'],['t2','b']]}]);   // 같은 조건, 앞서 받은 코디와 함께
  await hear('하의 보여줘');await says('하의 1벌이에요.');await until('듣고 있어요');                          // GPT 가 안 되면 아는 명령으로
  await hear('고마워');await says('네, 다음에 또 불러 주세요.');await until('"헤이 핏메이트"라고 불러 주세요');
 });

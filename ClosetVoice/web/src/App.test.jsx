@@ -11,8 +11,12 @@ function mockFetch(outfit){
  const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes})}:outfit);
  vi.stubGlobal('fetch',fetch);return fetch;
 }
-test('sidebar filters categories and carries selected clothing into recommendation',async()=>{
- const fetch=mockFetch({ok:true,json:async()=>({plan:{reason:'출근 코디',top:{clothing_type:'셔츠',style:'단정',details:[]},bottom:{clothing_type:'단정한 검정 바지',style:'기본',details:['면']},outer:null},matches:{top:[],bottom:[{...clothes[1],similarity:.876}],outer:[]},selected_clothing:clothes[0]})});
+// 단아님 화면과 같은 응답: 완성된 코디, 추천 이유, 검색 조건, 날씨. 유사도는 들어 있지만 화면에는 보이지 않아야 한다
+const outfitResponse={recommendation_id:'r1',reason:'출근에 맞는 단정한 코디예요.',plan:{reason:'출근',top:null,bottom:{clothing_type:'슬랙스'},outer:null},search_queries:{bottom:'단정한 검정 바지'},
+ weather:{location_name:'서울',target_label:'내일 아침',temperature_c:3.24,feels_like_c:1,conditions:'맑음'},
+ outfits:[{id:'o1',summary:'검정 바지 + 흰 셔츠 · 평균 유사도 87.6%',items:[{id:'bottom-1',name:'검정 바지',category:'bottom',similarity:.876},{id:'top-1',name:'흰 셔츠',category:'top',similarity:null}]}]};
+test('sidebar filters categories and carries selected clothing into a full-outfit recommendation',async()=>{
+ const fetch=mockFetch({ok:true,json:async()=>structuredClone(outfitResponse)});
  const user=userEvent.setup();render(<App/>);
  await screen.findByRole('button',{name:'흰 셔츠 선택'});
  expect(screen.queryByRole('button',{name:'검정 바지 선택'})).toBeNull();
@@ -25,20 +29,45 @@ test('sidebar filters categories and carries selected clothing into recommendati
  await user.click(screen.getByRole('button',{name:'이 옷으로 추천 받기'}));
  await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
  await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
- await screen.findByText('하의 고르기');
- expect(screen.getByText('단정한 검정 바지. 기본. 면')).toBeTruthy();
- expect(screen.getByText('직접 고른 옷이라 따로 찾지 않았습니다.')).toBeTruthy();
- expect(screen.queryByText(/유사도|87\.6/)).toBeNull();   // 유사도는 사용자에게 보이지 않는다
- const call=fetch.mock.calls.find(([url])=>url==='/api/picks');
- expect(JSON.parse(call[1].body).selected_clothing_id).toBe('top-1');
+ const first=await screen.findByRole('region',{name:'추천 코디 1'});
+ expect(within(first).getByText('흰 셔츠 + 검정 바지')).toBeTruthy();         // 상의부터, 우리 이름으로
+ expect(screen.getByText('3.2°C')).toBeTruthy();expect(screen.getByText(/내일 아침 예보/)).toBeTruthy();
+ expect(screen.getByText('출근에 맞는 단정한 코디예요.')).toBeTruthy();
+ expect(screen.getByText('직접 고른 옷이라 따로 찾지 않았습니다.')).toBeTruthy();expect(screen.getByText('단정한 검정 바지')).toBeTruthy();
+ expect(screen.queryByText(/유사도|87\.6/)).toBeNull();                       // 유사도는 사용자에게 보이지 않는다
+ const body=()=>JSON.parse(fetch.mock.calls.filter(([url])=>url==='/api/outfit').at(-1)[1].body);
+ expect(body()).toEqual({query:'출근 코디',location:'서울',selected_clothing_id:'top-1',excluded_clothing_ids:[],previous_attempts:[]});
  expect(screen.queryByRole('region',{name:'오늘의 코디'})).toBeNull();
- await user.click(within(screen.getByText('하의 고르기').parentElement).getByRole('button',{name:'검정 바지 선택'}));
+ await user.click(within(first).getByRole('button',{name:'이 코디로 할게요'}));
  const outfit=await screen.findByRole('region',{name:'오늘의 코디'});
  expect(await within(outfit).findByText('3번 칸')).toBeTruthy();   // 직접 고른 상의
  expect(within(outfit).getByText('옷장 밖')).toBeTruthy();          // storage_location 이 null 인 하의
  await user.click(screen.getByRole('button',{name:'상의 1'}));
  await user.click(screen.getByRole('button',{name:'추천 받기'}));
- expect(screen.getByText('하의 고르기')).toBeTruthy();   // 메뉴를 오가도 추천 결과가 남아 있다
+ expect(screen.getByRole('region',{name:'추천 코디 1'})).toBeTruthy();   // 메뉴를 오가도 추천 결과가 남아 있다
+ // 같은 요청으로 다른 코디를 세 번까지 더 받는다. 앞서 받은 코디를 함께 보낸다
+ for(const left of [3,2,1]){
+  await user.click(screen.getByRole('button',{name:`다른 코디 추천받기 (${left}회 남음)`}));
+  await screen.findByText(`${5-left}번째 추천 · 1개의 코디를 추천했습니다. 마음에 드는 코디를 골라 주세요.`);
+  expect(body().previous_attempts.length).toBe(4-left);
+ }
+ expect(body().previous_attempts[0]).toEqual({plan:outfitResponse.plan,outfits:[['top-1','bottom-1']]});
+ expect(screen.getByText('다시 받기 횟수를 모두 사용했습니다.')).toBeTruthy();
+ // 다 쓰면 옷마다 빼기·넣기를 골라 새로 추천받는다
+ await user.click(screen.getByRole('button',{name:'검정 바지 빼기'}));
+ expect(screen.getAllByRole('button',{name:'검정 바지 빼기 취소'}).length).toBe(2);   // 카드 버튼과 '빼기로 한 옷' 칩
+ await user.click(screen.getByRole('button',{name:'이 조건으로 새로 추천받기'}));
+ await screen.findByText('1개의 코디를 추천했습니다. 마음에 드는 코디를 골라 주세요.');
+ expect(body()).toMatchObject({excluded_clothing_ids:['bottom-1'],previous_attempts:[],selected_clothing_id:'top-1'});
+ expect(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'})).toBeTruthy();
+});
+test('a server that answers with something other than JSON gets a plain message',async()=>{
+ mockFetch({ok:false,status:404,headers:new Headers({'Content-Type':'text/plain'}),json:async()=>JSON.parse('Not found')});
+ const user=userEvent.setup();render(<App/>);
+ await user.click(screen.getByRole('button',{name:'추천 받기'}));
+ await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await screen.findByText('추천 서버가 제대로 답하지 않았습니다. 옷장 컴퓨터에서 서버를 다시 켜 주세요.');
 });
 test('stream progress is visible before final result, clarification recovers form',async()=>{
  let release;
