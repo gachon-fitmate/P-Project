@@ -65,13 +65,35 @@ const STEPS={
  offline:'등록 서버가 꺼져 있습니다. 옷장 컴퓨터를 확인해 주세요.',
 };
 const EARLY='문이 열려 있습니다. 저장이 확인될 때까지 닫아 주세요.';
+// 끝내기를 눌렀을 때: 저장이 확인될 때까지 기다리고, 저장되지 않았으면 넘어가지 않는다
+const WAIT='저장을 확인하는 중입니다. 확인되면 다음 화면으로 넘어갈게요. 옷장 문은 아직 열지 마세요.';
+const STAY='저장되지 않아 넘어가지 않았습니다. 옷장에 넣기 전에 다음 옷 등록을 눌러 다시 등록해 주세요.';
+// 분석·저장 중에 화면을 떠나도 서버는 끝까지 저장한다. 그동안은 다른 메뉴로 못 가게 하되, 서버가 멈춰도 갇히지 않게 이 시간 뒤에는 푼다
+export const LOCK_LIMIT=90000; // ms
 /** hj 등록 화면(/register)을 그대로 넣고, 안내 문구가 바뀔 때마다 onGuide 로 넘겨 읽어 준다.
- *  target: 보관함의 어느 옷을 등록하는지. control.current(단추 이름들) 은 그중 보이는 단추를 눌러 준다(말로 진행) */
-export function Register({target,onGuide,control}){
- const [phase,setPhase]=useState('ready'),[door,setDoor]=useState(null);
- const frame=useRef(null),guide=useRef(onGuide),watcher=useRef(null);guide.current=onGuide;
+ *  target: 보관함의 어느 옷을 등록하는지. control.current(단추 이름들) 은 그중 보이는 단추를 눌러 준다(말로 진행)
+ *  onFinish: 등록 화면의 끝내기를 누르고 저장이 확인됐을 때. onLock(true/false): 분석·저장 확인 중인지 */
+export function Register({target,onGuide,control,onFinish,onLock}){
+ const [phase,setPhase]=useState('ready'),[door,setDoor]=useState(null),[working,setWorking]=useState(false),[leaving,setLeaving]=useState(false);
+ const frame=useRef(null),guide=useRef(onGuide),watcher=useRef(null),finish=useRef(onFinish),lock=useRef(onLock);
+ guide.current=onGuide;finish.current=onFinish;lock.current=onLock;
  const early=door==='open'&&['shooting','unchecked','failed'].includes(phase);
- useEffect(()=>()=>{watcher.current?.disconnect();control.current=null;},[control]);
+ useEffect(()=>()=>{watcher.current?.disconnect();control.current=null;lock.current?.(false);},[control]);
+ useEffect(()=>{
+  const heard=event=>{if(event.origin===window.location.origin&&event.source===frame.current?.contentWindow&&event.data?.type==='fitmate:finish')setLeaving(true);};
+  window.addEventListener('message',heard);return ()=>window.removeEventListener('message',heard);
+ },[]);
+ useEffect(()=>{
+  if(!leaving)return;
+  if(phase==='saved')finish.current?.();
+  else if(phase==='failed')guide.current(STAY);
+  else if(phase!=='unchecked')setLeaving(false); // 다음 옷 등록을 눌렀다
+ },[leaving,phase]);
+ useEffect(()=>{
+  const busy=working||phase==='unchecked';lock.current?.(busy);
+  if(!busy)return;
+  const timer=setTimeout(()=>lock.current?.(false),LOCK_LIMIT);return ()=>clearTimeout(timer);
+ },[working,phase]);
  useEffect(()=>{const timer=setInterval(()=>hub('door').then(data=>setDoor(data.door),()=>setDoor(null)),1000);return ()=>clearInterval(timer);},[]);
  useEffect(()=>{if(early)guide.current(EARLY);},[early]);
  useEffect(()=>{
@@ -94,11 +116,12 @@ export function Register({target,onGuide,control}){
   watcher.current=new MutationObserver(()=>{
    const now=shown('result')?'result':shown('guide-bar')?'shoot':'home';
    if(now!==screen){screen=now;setPhase({result:'unchecked',shoot:'shooting',home:'ready'}[now]);}
+   setWorking(now==='shoot'&&!!shown('busy'));
    const text=now==='shoot'?at(shown('busy')?'busy-text':'message').textContent:'';
    if(text!==last){last=text;if(text)guide.current(text);}
   });
   watcher.current.observe(page.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
  }
- return <><p className="door" role="status" data-state={early?'early':phase}>{early?EARLY:phase==='ready'&&target?'그 옷을 옷장에서 꺼내고, 문을 닫은 뒤 시작해 주세요.':STEPS[phase]}</p>
+ return <><p className="door" role="status" data-state={early?'early':phase}>{early?EARLY:leaving&&phase==='unchecked'?WAIT:leaving&&phase==='failed'?STAY:phase==='ready'&&target?'그 옷을 옷장에서 꺼내고, 문을 닫은 뒤 시작해 주세요.':STEPS[phase]}</p>
   <iframe ref={frame} className="register" src="/register" title="옷 등록" allow="camera" onLoad={ready}/></>;
 }
