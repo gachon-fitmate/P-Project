@@ -102,12 +102,42 @@ ssh fitmate-admin@fitmate-pi.local "cd ~/fitmate && cp tools/pi_stream.py tools/
 
 `restart_here.sh`는 돌고 있던 `run_here.sh`와 두 프로그램을 끄고 다시 켭니다(ssh를 끊어도 계속 돎). PC의 `closet_view.py`가 칸 박스를 저장한 뒤에도 이걸 부릅니다.
 
+### 파이를 켜면 저절로 시작 (`boot.sh`)
+
+파이가 켜지면 인터넷 시계를 맞춘 뒤(최대 90초) `run_here.sh`를 켭니다. 파이에는 시계 전지가 없어서, 안 기다리면 출입 시각이 꺼지기 전 시각으로 남습니다. 문 카메라가 없으면 문 신호만 보내고(폰 조명은 됨), 카메라를 꽂으면 카메라로 바꿔 켭니다. 기록은 `logs/boot.log`.
+
+`led_server.txt`가 있으면 옷장 LED(`run_led.sh`)도 켭니다. 아래 "LED 프로그램".
+
+`boot.sh`를 `fitmate/tools/`에 넣은 뒤 파이에서 한 번만 등록합니다(sudo 필요 없음).
+
+```bash
+(crontab -l 2>/dev/null | grep -v tools/boot.sh; echo '@reboot bash $HOME/fitmate/tools/boot.sh') | crontab -
+```
+
+끄려면 `crontab -e`에서 그 줄을 지웁니다.
+
+### LED 프로그램 (`run_led.sh`)
+
+`pi_led.py`를 켜 두고, 끝나면 5초 뒤 다시 켭니다. 켜기 전에 ESP32를 한 번 다시 시작시킵니다(12-11: 파이를 켠 직후 PING에 답이 없다가 다시 시작하니 답함, 원인은 모름). key는 `camweb_key.txt`, 서버 PC 주소는 `led_server.txt` 한 줄입니다. 기록은 `logs/pi_led.out`.
+
+서버 PC 주소가 바뀌면 파이에서 (`<서버 PC 주소>`만 바꿈):
+
+```bash
+cd ~/fitmate && echo <서버 PC 주소> > led_server.txt && bash tools/run_led.sh
+```
+
+플래시나 `mpremote` 전에는 멈춥니다. 끝나면 `bash tools/run_led.sh`로 다시 켭니다.
+
+```bash
+pkill -f '^bash tools/run_led.sh loop'; pkill -f '^venv/bin/python -u pi_led'
+```
+
 ### 학교 와이파이 등록 (`add_school_wifi.sh`)
 
 `GC_free_WiFi`(학교 계정 로그인, EAP-TTLS/PAP)를 파이에 등록합니다. 아이디·비밀번호는 실행할 때 직접 입력하고, 파이의 관리자만 읽는 파일에 저장됩니다. 원하면 1분쯤 붙어 본 뒤 원래 와이파이로 돌아오고 결과를 `logs/wifi_test.log`에 남깁니다.
 
 ```powershell
-scp pidd_school_wifi.sh fitmate-admin@<파이 IP>:fitmate/tools/
+scp pi\add_school_wifi.sh fitmate-admin@<파이 IP>:fitmate/tools/
 ```
 
 ```powershell
@@ -153,9 +183,11 @@ curl -O https://micropython.org/resources/firmware/ESP32_GENERIC-20260824-v1.29.
 ~/fitmate/venv/bin/python ~/fitmate/pi_led.py --test 3      # PONG OK L3 ON / OK ALL OFF
 ```
 
+2핀 단색 LED면 `esp_led/main.py` 대신 `esp_led_2pin/main.py`를 같은 방법으로 넣습니다. 보드에 아두이노 스케치가 올라가 있으면 `mpremote`가 "could not enter raw repl"로 실패하니, 위의 "처음 한 번"부터 다시 합니다(스케치는 지워짐).
+
 - 460800 속도에서는 전송이 끊겨서 115200으로 씁니다(1.7MB에 약 2분).
 - 원래 들어 있던 블루투스 예제(SerialToSerialBT, "ESP32-BT-Slave")는 `~/fitmate/esp/backup_bt_example_4MB.bin`에 통째로 백업해 두었습니다. 되돌리려면 `esptool write-flash 0 backup_bt_example_4MB.bin`.
-- 플래시나 `mpremote` 중에는 `pi_led.py`를 멈춥니다(포트를 한 프로그램만 잡음).
+- 플래시나 `mpremote` 중에는 `run_led.sh`와 `pi_led.py`를 멈춥니다(포트를 한 프로그램만 잡음).
 
 ## 다른 PC에서 처음 연결 (PC마다 한 번)
 

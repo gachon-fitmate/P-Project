@@ -88,13 +88,31 @@ def small(f):
     return cv2.GaussianBlur(cv2.cvtColor(cv2.resize(f, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY), (5, 5), 0)
 
 
+class NoCamera:
+    """--cam none, in place of cv2.VideoCapture: black frames, so the door switch still goes out (ClosetLight) while the door
+    camera is unplugged (12-10: only the phone light was used, no camera on the Pi)"""
+    black = np.zeros((540, 960, 3), np.uint8)
+
+    def set(self, *_):
+        return True
+
+    isOpened = set
+
+    def grab(self):
+        time.sleep(1 / 15)
+        return True
+
+    def read(self):
+        return self.grab(), self.black
+
+
 class Grab(threading.Thread):
     """reads the camera all the time; every viewer gets the newest JPEG"""
 
     def __init__(self, src, gate):
         super().__init__(daemon=True)
         self.gate = gate
-        self.cap = cv2.VideoCapture(int(src) if src.isdigit() else src)
+        self.cap = NoCamera() if src == "none" else cv2.VideoCapture(int(src) if src.isdigit() else src)
         self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
@@ -280,7 +298,7 @@ def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--cam", default="2", help="USB 카메라 번호(파이의 문 카메라: 2)나 영상 파일")
+    p.add_argument("--cam", default="2", help="USB 카메라 번호(파이의 문 카메라: 2)나 영상 파일. none: 카메라 없이 문 신호만(화면은 검정)")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--door", type=int, default=None, help="문 자석 센서의 GPIO 번호(예: 18): 문이 열려 있을 때만 보냄")
     p.add_argument("--tail", type=float, default=1., help="문이 닫힌 뒤 더 보내는 초")

@@ -4,6 +4,8 @@
 #   inside camera = "USB HD Camera" (720p)       -> incam_events.py with incam/hanger_pi_here.json (its index)
 # Each program is started again 5 s after it ends, its camera looked up again: 12-09 17:07 both cameras were unplugged and
 # came back as other numbers; incam_events.py had stopped ("카메라 영상을 읽지 못했습니다") and pi_stream.py kept the old number.
+# No door camera: pi_stream.py runs without one (--cam none), so the phone light (ClosetLight) still follows the door, until
+# the camera is plugged in. boot.sh starts this when the Pi is switched on.
 set -u
 cd "$HOME/fitmate"
 dev() {  # /dev/video number of the camera whose name has $1, empty while it is unplugged
@@ -18,11 +20,15 @@ trap 'kill 0' EXIT
 door() {
     while true; do
         DOOR=$(dev USB_Camera_1080P)
-        if [ -n "$DOOR" ]; then
-            say "door camera /dev/video$DOOR" >> logs/pi_stream.log
-            venv/bin/python -u pi_stream.py --cam "$DOOR" --door 18 >> logs/pi_stream.log 2>&1
-            say "pi_stream.py 끝남($?), 5초 뒤 다시 켬" >> logs/pi_stream.log
+        say "door camera ${DOOR:+/dev/video}${DOOR:-없음: 문 신호만 보냄}" >> logs/pi_stream.log
+        venv/bin/python -u pi_stream.py --cam "${DOOR:-none}" --door 18 >> logs/pi_stream.log 2>&1 &
+        PID=$!
+        if [ -z "$DOOR" ]; then
+            while kill -0 $PID 2>/dev/null && [ -z "$(dev USB_Camera_1080P)" ]; do sleep 3; done
+            kill $PID 2>/dev/null
         fi
+        wait $PID
+        say "pi_stream.py 끝남($?), 5초 뒤 다시 켬" >> logs/pi_stream.log
         sleep 5
     done
 }
