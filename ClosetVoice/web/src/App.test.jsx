@@ -27,6 +27,8 @@ test('sidebar filters categories and carries selected clothing into recommendati
  await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
  await screen.findByText('하의 고르기');
  expect(screen.getByText('단정한 검정 바지. 기본. 면')).toBeTruthy();
+ expect(screen.getByText('직접 고른 옷이라 따로 찾지 않았습니다.')).toBeTruthy();
+ expect(screen.queryByText(/유사도|87\.6/)).toBeNull();   // 유사도는 사용자에게 보이지 않는다
  const call=fetch.mock.calls.find(([url])=>url==='/api/picks');
  expect(JSON.parse(call[1].body).selected_clothing_id).toBe('top-1');
  expect(screen.queryByRole('region',{name:'오늘의 코디'})).toBeNull();
