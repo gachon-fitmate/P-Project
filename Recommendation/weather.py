@@ -1,12 +1,14 @@
 """Open-Meteo에서 코디 추천에 사용할 현재 날씨와 시간별 예보를 조회한다."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from pydantic import BaseModel, ConfigDict
+
+from .timeouts import WEATHER_TIMEOUT
 
 
 class WeatherInfo(BaseModel):
@@ -17,6 +19,11 @@ class WeatherInfo(BaseModel):
     temperature_c: float
     feels_like_c: float | None = None
     conditions: str | None = None
+    # 실제로 날씨를 조회한 지역. 예: '서울특별시 강남구'
+    location_name: str | None = None
+    # 예보 시점(한국 시간, ISO 8601)과 화면·프롬프트용 이름. 현재 날씨면 둘 다 None이다.
+    target_time: str | None = None
+    target_label: str | None = None
 
 
 _GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -57,27 +64,83 @@ _WEATHER_CONDITIONS = {
 
 
 class WeatherLookupError(RuntimeError):
-    """날씨 API 호출이 실패했거나 응답을 해석할 수 없다."""
+    """날씨 API 호출이 실패했거나 응답을 해석할 수 없다.
+
+    retryable은 연결 실패·타임아웃·HTTP 429·5xx처럼 다시 시도할 만한 경우에만 True다.
+    """
+
+    def __init__(self, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 def _fetch_json(url: str, params: dict[str, str | float | int]) -> dict:
     stage = "지역 검색" if url == _GEOCODING_URL else "날씨 조회"
     try:
-        with urlopen(f"{url}?{urlencode(params)}", timeout=8) as response:
+        with urlopen(f"{url}?{urlencode(params)}", timeout=WEATHER_TIMEOUT) as response:
             payload = json.load(response)
     except HTTPError as exc:
         raise WeatherLookupError(
-            f"Open-Meteo {stage} 요청이 HTTP {exc.code}로 실패했습니다."
+            f"Open-Meteo {stage} 요청이 HTTP {exc.code}로 실패했습니다.",
+            retryable=exc.code == 429 or exc.code >= 500,
         ) from exc
     except URLError as exc:
-        raise WeatherLookupError(f"Open-Meteo {stage} 연결 실패 ({exc.reason}).") from exc
+        raise WeatherLookupError(
+            f"Open-Meteo {stage} 연결 실패 ({exc.reason}).", retryable=True
+        ) from exc
     except TimeoutError as exc:
-        raise WeatherLookupError(f"Open-Meteo {stage} 응답 시간이 초과됐습니다.") from exc
+        raise WeatherLookupError(
+            f"Open-Meteo {stage} 응답 시간이 초과됐습니다.", retryable=True
+        ) from exc
     except ValueError as exc:
         raise WeatherLookupError(f"Open-Meteo {stage} 응답을 JSON으로 읽을 수 없습니다.") from exc
     if not isinstance(payload, dict) or payload.get("error"):
         raise WeatherLookupError(f"Open-Meteo {stage}에서 정상 응답을 받지 못했습니다.")
     return payload
+
+
+KST = timezone(timedelta(hours=9))  # 한국은 서머타임이 없어 고정 시차를 쓴다.
+# 요청 문장의 시간대 표현을 예보 시각으로 바꾸는 기준. 시간대 언급이 없으면 낮을 쓴다.
+TIME_OF_DAY_HOURS = {"아침": 8, "낮": 13, "저녁": 19, "밤": 22}
+# 시간별 예보(forecast_days=16, UTC 기준)가 한국 시간 새벽에도 끝까지 덮는 범위.
+MAX_FORECAST_DAYS = 14
+_WEEKDAYS = "월화수목금토일"
+
+
+def forecast_target(
+    day_offset: int | None, time_of_day: str | None, now: datetime
+) -> tuple[datetime | None, str | None]:
+    """요청이 말하는 날·시간대를 (예보 시각, '12월 14일(일) 저녁') 으로 바꾼다.
+
+    날짜·시간대 언급이 없거나 '오늘'만 말했거나 이미 지난 시각이면 (None, None)으로
+    현재 날씨를 쓰게 한다. 예보 범위를 벗어나면 ValueError를 발생시킨다.
+    """
+    if not day_offset and time_of_day is None:
+        return None, None
+    offset = day_offset or 0
+    if not 0 <= offset <= MAX_FORECAST_DAYS:
+        raise ValueError(
+            f"날씨 예보는 오늘부터 {MAX_FORECAST_DAYS}일 뒤까지만 볼 수 있습니다. 날짜를 바꿔 주세요."
+        )
+    part = time_of_day or "낮"
+    now = now.astimezone(KST)
+    target = (now + timedelta(days=offset)).replace(
+        hour=TIME_OF_DAY_HOURS[part], minute=0, second=0, microsecond=0
+    )
+    if target <= now:
+        return None, None
+    label = f"{target.month}월 {target.day}일({_WEEKDAYS[target.weekday()]}) {part}"
+    return target, label
+
+
+def _place_name(match: dict) -> str | None:
+    """지역 검색 결과의 이름. 예: '서울특별시', '서울특별시 강남구'"""
+    name, region = match.get("name"), match.get("admin1")
+    if not isinstance(name, str):
+        return None
+    if isinstance(region, str) and region and name not in region:
+        return f"{region} {name}"
+    return region if isinstance(region, str) and region else name
 
 
 def get_weather(
@@ -152,6 +215,8 @@ def get_weather(
             temperature_c=temperature,
             feels_like_c=feels_like,
             conditions=_WEATHER_CONDITIONS.get(weather_code),
+            location_name=_place_name(matches[0]),
+            target_time=at.isoformat() if at is not None else None,
         )
     except (TypeError, ValueError) as exc:
         raise WeatherLookupError("날씨 조회 응답에 유효한 기온 또는 날씨 상태가 없습니다.") from exc

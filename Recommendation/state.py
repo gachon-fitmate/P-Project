@@ -30,7 +30,11 @@ class RecommendationState(TypedDict, total=False):
     query: Required[str]
     location: str | None
     selected_clothing_id: UUID | None
+    previous_attempts: list[dict]  # 같은 조건으로 이미 받아 본 추천 (PreviousAttempt 형식)
+    excluded_clothing_ids: list[UUID]  # 후보 검색에서 뺄 옷
     is_outfit_request: bool
+    day_offset: int | None  # 요청이 말하는 날 (오늘=0). review_intent가 채운다.
+    time_of_day: str | None  # 아침·낮·저녁·밤
 
     selected_clothing: SelectedClothing
     weather: WeatherInfo
@@ -39,6 +43,5 @@ class RecommendationState(TypedDict, total=False):
     search_queries: dict[str, str]
 
     candidates: list[ClothingCandidate]  # 보유 의류에서 검색한 상위 후보
-    # ranked_candidates: list[ClothingCandidate]  # 사용자 선호도 순
     outfits: list[Outfit]
     response: RecommendationResponse | RecommendationClarification

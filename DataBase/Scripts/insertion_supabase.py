@@ -56,7 +56,6 @@ def build_record(path: Path, root: Path, user_id: str, bucket: str) -> dict:
         "user_id": user_id,
         "name": path.stem,
         "category": CATEGORIES[relative.parts[0]],
-        "source_path": relative.as_posix(),
         "image_bucket": bucket,
         "image_path": f"{user_id}/{item_id}/{digest}.{extension}",
         "image_sha256": digest,
@@ -137,13 +136,15 @@ def main() -> int:
     client.table("clothes").select("id").limit(1).execute()
     counts = {"OK": 0, "SKIP": 0}
     for path, record in prepared:
+        # The source path is shown for progress only; it is not stored in the database.
+        source = path.relative_to(root).as_posix()
         try:
             status = upload_one(client, path, record)
             counts[status] += 1
-            print(f"{status} {record['source_path']}")
+            print(f"{status} {source}")
         except Exception as exc:
             errors += 1
-            print(f"FAILED {record['source_path']}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"FAILED {source}: {type(exc).__name__}: {exc}", file=sys.stderr)
     print(f"Imported={counts['OK']}, skipped={counts['SKIP']}, failed={errors}")
     return int(errors > 0)
 

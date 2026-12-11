@@ -16,8 +16,10 @@ from app_tracing import OpenAI, observe
 from DataBase.Scripts.clients import get_supabase_client
 
 from .clothing_search import OutfitWithImages, SelectedClothingImage, search_clothes
+from .errors import OutfitPlanFailed
 from .prompts import OUTFIT_PLAN_PROMPT
 from .schemas import OutfitPlan, OutfitPlanInput
+from .timeouts import OPENAI_MAX_RETRIES, OPENAI_TIMEOUT_PLAN
 from .weather import WeatherInfo, WeatherLookupError, get_weather
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -31,10 +33,22 @@ def generate_outfit_plan(
     model: str | None = None,
     intent: str | None = None,
     selected_clothing: dict[str, str] | None = None,
+    previous_plans: list[OutfitPlan] | None = None,
+    repeated_previous: bool = False,
 ) -> OutfitPlan:
-    """조회된 날씨와 사용자 요청을 OpenAI에 보내 의류 카테고리별 조건을 반환한다."""
+    """조회된 날씨와 사용자 요청을 OpenAI에 보내 의류 카테고리별 조건을 반환한다.
+
+    previous_plans가 있으면 그 추천들과 완전히 같지 않은 코디를 요청한다.
+    """
     payload = OutfitPlanInput(
-        query=query, weather=weather, intent=intent, selected_clothing=selected_clothing
+        query=query,
+        weather=weather,
+        intent=intent,
+        selected_clothing=selected_clothing,
+        previous_plans=[plan.model_dump(exclude={"reason"}) for plan in previous_plans]
+        if previous_plans
+        else None,
+        repeated_previous=repeated_previous or None,
     )
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     model_name = (
@@ -43,7 +57,11 @@ def generate_outfit_plan(
         or os.getenv("OPENAI_VISION_MODEL", "").strip()
         or "gpt-4.1-mini"
     )
-    ai = client if client is not None else OpenAI(timeout=30.0, max_retries=2)
+    ai = (
+        client
+        if client is not None
+        else OpenAI(timeout=OPENAI_TIMEOUT_PLAN, max_retries=OPENAI_MAX_RETRIES)
+    )
     response = ai.responses.parse(
         model=model_name,
         instructions=OUTFIT_PLAN_PROMPT,
@@ -54,7 +72,7 @@ def generate_outfit_plan(
     )
     result = response.output_parsed
     if response.status != "completed" or result is None:
-        raise RuntimeError("OpenAI에서 완성된 코디 조건을 받지 못했습니다.")
+        raise OutfitPlanFailed("OpenAI에서 완성된 코디 조건을 받지 못했습니다.", service="openai")
     return result
 
 
