@@ -1,4 +1,7 @@
-"""Index analyzed Supabase descriptions in Chroma; never download images.
+"""Index analyzed Supabase clothes in Chroma; never download images.
+
+Each document is DataBase.garment_attributes.search_text(attributes, description),
+the same format the recommendation search embeds, e.g. '셔츠. 흰색. 무지. 긴소매. 보통. …'.
 
 Copy beside clients.py in DataBase/Scripts, then run from the project root:
 python -m DataBase.Scripts.insertion_chroma --dry-run
@@ -16,6 +19,7 @@ from dotenv import load_dotenv
 from tqdm import tqdm
 
 from app_tracing import OpenAI, observe
+from DataBase.garment_attributes import search_text
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = (
@@ -28,7 +32,7 @@ def iter_rows(db, user_id):
     while True:
         rows = (
             db.table("clothes")
-            .select("id,user_id,category,description,image_sha256,analyzed_image_sha256")
+            .select("id,user_id,category,description,attributes,image_sha256,analyzed_image_sha256")
             .eq("user_id", user_id)
             .eq("analysis_status", "completed")
             .order("id")
@@ -76,7 +80,8 @@ def get_collection(client, name, model, dimensions):
 
 @observe(name="index-clothing", capture_input=False)
 def index_one(collection, ai, row, model, dimensions, force=False):
-    description = row["description"].strip()
+    # 코디 검색 문장과 같은 형식(속성 + description)으로 색인해 같은 기준으로 비교되게 한다.
+    text = search_text(row.get("attributes") or {}, row["description"])
     metadata = {
         "user_id": str(row["user_id"]),
         "category": row["category"],
@@ -84,9 +89,7 @@ def index_one(collection, ai, row, model, dimensions, force=False):
         "embedding_model": model,
         "embedding_dimensions": dimensions,
     }
-    signature = json.dumps(
-        {"description": description, **metadata}, sort_keys=True, ensure_ascii=False
-    )
+    signature = json.dumps({"text": text, **metadata}, sort_keys=True, ensure_ascii=False)
     metadata["index_hash"] = hashlib.sha256(signature.encode("utf-8")).hexdigest()
     existing = collection.get(ids=[str(row["id"])], include=["metadatas"])
     if existing["ids"]:
@@ -97,7 +100,7 @@ def index_one(collection, ai, row, model, dimensions, force=False):
             return "skipped"
     response = ai.embeddings.create(
         model=model,
-        input=description,
+        input=text,
         dimensions=dimensions,
         encoding_format="float",
     )
@@ -106,7 +109,7 @@ def index_one(collection, ai, row, model, dimensions, force=False):
         raise ValueError("Unexpected embedding dimensions")
     collection.upsert(
         ids=[str(row["id"])],
-        documents=[description],
+        documents=[text],
         embeddings=[embedding],
         metadatas=[metadata],
     )

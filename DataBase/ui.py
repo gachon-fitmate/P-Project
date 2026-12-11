@@ -13,16 +13,21 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from DataBase.Scripts.clients import get_supabase_client
+from DataBase.Scripts.clients import ConfigurationError, get_supabase_client
+from Recommendation.alerts import install_email_alerts
 from Recommendation.errors import (
+    InvalidRecommendationDate,
     InvalidRecommendationLocation,
     RecommendationError,
     SelectedClothingNotFound,
 )
+from Recommendation.failure import report_failure
 from Recommendation.graph import recommend
 from Recommendation.schemas import RecommendationClarification, RecommendationRequest
 
 _FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+_OUTFIT = "/api/outfit"
+_CLOTHES = "/api/clothes"
 
 
 @dataclass(frozen=True)
@@ -35,11 +40,11 @@ def get_wardrobe_user() -> WardrobeUser:
     get_supabase_client()  # Load .env and validate the API-key configuration.
     user_id = os.getenv("IMPORT_USER_ID", "").strip()
     if not user_id:
-        raise ValueError(".env에 IMPORT_USER_ID를 설정해 주세요.")
+        raise ConfigurationError(".env에 IMPORT_USER_ID를 설정해 주세요.")
     try:
         return WardrobeUser(id=UUID(user_id))
     except ValueError:
-        raise ValueError("IMPORT_USER_ID는 UUID 형식으로 입력해 주세요.") from None
+        raise ConfigurationError("IMPORT_USER_ID는 UUID 형식으로 입력해 주세요.") from None
 
 
 def load_clothes() -> list[dict]:
@@ -48,11 +53,11 @@ def load_clothes() -> list[dict]:
     db = get_supabase_client()
     user_id = os.getenv("IMPORT_USER_ID", "").strip()
     if not user_id:
-        raise ValueError(".env에 IMPORT_USER_ID를 설정해 주세요.")
+        raise ConfigurationError(".env에 IMPORT_USER_ID를 설정해 주세요.")
     try:
         user_id = str(UUID(user_id))
     except ValueError:
-        raise ValueError("IMPORT_USER_ID는 UUID 형식으로 입력해 주세요.") from None
+        raise ConfigurationError("IMPORT_USER_ID는 UUID 형식으로 입력해 주세요.") from None
     clothes = []
     offset = 0
     while True:
@@ -70,7 +75,16 @@ def load_clothes() -> list[dict]:
         for row in rows:
             item = {
                 key: row.get(key)
-                for key in ("id", "name", "category", "color", "material", "storage_location")
+                for key in (
+                    "id",
+                    "name",
+                    "category",
+                    "color",
+                    "material",
+                    "storage_location",
+                    "is_available",
+                    "location_verified_at",
+                )
             }
             item["photo_url"] = None
             if row.get("image_bucket") and row.get("image_path"):
@@ -131,13 +145,14 @@ class WardrobeHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._validate_access(check_origin=True):
             return
-        if urlsplit(self.path).path != "/api/outfit":
+        if urlsplit(self.path).path != _OUTFIT:
             self._send(404, b"Not found", "text/plain")
             return
         streaming = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 16384:
+            # 다시 추천받기 요청에는 이전 추천(최대 3번)이 함께 담겨 기본 요청보다 길다.
+            if not 0 < length <= 65536:
                 raise ValueError("요청 내용이 비어 있거나 너무 깁니다.")
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
@@ -166,28 +181,39 @@ class WardrobeHandler(BaseHTTPRequestHandler):
             return
         except SelectedClothingNotFound as exc:
             status, result = 404, {"error": str(exc)}
-        except InvalidRecommendationLocation as exc:
+            report_failure(exc, status=status, endpoint=_OUTFIT)
+        except (InvalidRecommendationLocation, InvalidRecommendationDate) as exc:
             status, result = 400, {"error": str(exc)}
-        except RecommendationError:
+            report_failure(exc, status=status, endpoint=_OUTFIT)
+        except (RecommendationError, ConfigurationError) as exc:
             status, result = (
                 503,
                 {"error": "추천 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."},
             )
-        except ValidationError:
+            report_failure(exc, status=status, endpoint=_OUTFIT)
+        except ValidationError as exc:
+            # 요청 전체를 보는 규칙(예: 기준 옷을 동시에 빼기)은 그 안내를 그대로 보여 준다.
+            reasons = [
+                str(error["ctx"]["error"])
+                for error in exc.errors()
+                if error["type"] == "value_error" and not error["loc"] and "ctx" in error
+            ]
             status, result = (
                 400,
-                {"error": "요청 문장, 지역 또는 선택한 의류 ID 형식을 확인해 주세요."},
+                {
+                    "error": reasons[0]
+                    if reasons
+                    else "요청 문장, 지역 또는 선택한 의류 ID 형식을 확인해 주세요."
+                },
             )
         except ValueError as exc:
             status, result = 400, {"error": str(exc)}
-        except Exception:
-            logging.exception("코디 제안 실패")
+        except Exception as exc:
             status, result = (
                 502,
-                {
-                    "error": "코디 제안을 받지 못했습니다. 날씨·OpenAI 연결과 서버 로그를 확인해 주세요."
-                },
+                {"error": "코디 제안을 받지 못했습니다. 잠시 후 다시 시도해 주세요."},
             )
+            report_failure(exc, status=status, endpoint=_OUTFIT)
         if streaming:
             try:
                 self._stream_event({"type": "result" if status == 200 else "error", "data": result})
@@ -244,22 +270,26 @@ class WardrobeHandler(BaseHTTPRequestHandler):
             )
             self._send(200, asset.read_bytes(), content_type)
             return
-        if request.path != "/api/clothes":
+        if request.path != _CLOTHES:
             self._send(404, b"Not found", "text/plain")
             return
         try:
             result = {"clothes": load_clothes()}
             status = 200
+        except ConfigurationError as exc:
+            status, result = (
+                503,
+                {"error": "옷을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요."},
+            )
+            report_failure(exc, status=status, endpoint=_CLOTHES)
         except ValueError as exc:
             status, result = 400, {"error": str(exc)}
-        except Exception:
-            logging.exception("옷장 조회 실패")
+        except Exception as exc:
             status, result = (
                 502,
-                {
-                    "error": "옷을 불러오지 못했습니다. Supabase 연결, 키 권한과 서버 로그를 확인해 주세요."
-                },
+                {"error": "옷을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."},
             )
+            report_failure(exc, status=status, endpoint=_CLOTHES)
         self._send(
             status,
             json.dumps(result, ensure_ascii=False).encode(),
@@ -274,6 +304,8 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port는 1~65535 범위여야 합니다.")
+    alerter = install_email_alerts()
+    print(f"오류 알림 메일: {'켜짐' if alerter else '꺼짐 (ALERT_* 설정 없음)'}", flush=True)
     with ThreadingHTTPServer((args.host, args.port), WardrobeHandler) as server:
         print(f"옷장 서버 수신 주소 {args.host}:{args.port} (종료: Ctrl+C)", flush=True)
         try:

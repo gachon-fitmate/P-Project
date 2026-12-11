@@ -49,6 +49,10 @@ target-version = "py314"
 # Ruff의 기본 제외 목록에 프로젝트 경로를 추가
 extend-exclude = [
     "frontend",
+    # 다른 팀원이 관리하는 폴더는 이 프로젝트의 Ruff 검사 대상이 아니다
+    "vision_model1",
+    "ClosetCam",
+    "cv3",
     "DataBase/chroma_data",
     "database/chroma_data",
 ]
