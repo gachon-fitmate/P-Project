@@ -1,5 +1,6 @@
 """음성 옷장의 API: 옷장 서버(DataBase/ui.py)를 고치지 않고 이 화면에 필요한 것만 얹는다.
   GET  /api/clothes    원래와 같고 옷 종류(clothing_type)가 더 있다
+  GET  /api/weather    지금 서울 날씨 (홈 화면)
   POST /api/picks      종류별 상위 3벌 (picks.py)
   POST /api/assistant  비서: 말한 문장 → 대답과 화면이 할 일 (assistant.py)
   POST /closets        새 사용자(빈 옷장)를 만들어 {"id"} 를 준다. web/gate.js 만 부르고 바깥에는 이어 주지 않는다
@@ -71,6 +72,14 @@ class Handler(ui.WardrobeHandler):
         closet = self.headers.get("X-Closet")
         CLOSET.set(UUID(closet) if closet else None)
         return super()._validate_access(check_origin=check_origin)
+
+    def do_GET(self):
+        if urlsplit(self.path).path != "/api/weather":
+            return super().do_GET()
+        if self._validate_access():
+            now = assistant.weather_now()
+            body = now.model_dump_json() if now else '{"error": "날씨를 받지 못했습니다."}'
+            self._send(200 if now else 502, body.encode(), "application/json; charset=utf-8")
 
     def do_POST(self):
         path = urlsplit(self.path).path

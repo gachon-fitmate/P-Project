@@ -175,6 +175,7 @@ def physical(rows, hub, mine):
     ]
 
 
+_now = {}  # 지역 → 지금 날씨(WeatherInfo). 홈 화면이 쓴다
 _weather = {}  # 지역 → (받은 시각, 문장). 30분 동안 다시 묻지 않는다
 
 
@@ -204,6 +205,8 @@ def forecast(location):
 
     def one(item):
         w = get_weather(location, at=item[1])
+        if item[1] is None:
+            _now[location] = w
         feels = "" if w.feels_like_c is None else f"(체감 {w.feels_like_c:.0f}도)"
         return f"{item[0]} {w.temperature_c:.0f}도{feels} {w.conditions or ''}".strip()
 
@@ -214,6 +217,11 @@ def forecast(location):
         return "모름"
     _weather[location] = (time.monotonic(), text)
     return text
+
+
+def weather_now(location="서울"):
+    """지금 날씨(WeatherInfo). 못 받으면 None"""
+    return None if forecast(location) == "모름" else _now.get(location)
 
 
 def reply(user, request):
