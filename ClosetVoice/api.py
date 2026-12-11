@@ -1,6 +1,7 @@
 """음성 옷장의 API: 옷장 서버(DataBase/ui.py)를 고치지 않고 이 화면에 필요한 것만 얹는다.
   GET  /api/clothes    원래와 같고 옷 종류(clothing_type)가 더 있다
-  POST /api/picks      종류별 상위 3벌 (picks.py)
+  POST /api/outfit     원래 추천(완성된 코디, 다시 받기, 옷 빼기). 방금 등록한 옷도 찾히게 먼저 검색 목록에 넣는다
+  POST /api/picks      종류별 상위 3벌 (picks.py). 지금 화면은 쓰지 않는다
   POST /api/assistant  비서: 말한 문장 → 대답과 화면이 할 일 (assistant.py)
 저장소 맨 위에서 uv run --locked python -m ClosetVoice.api (보통은 run.py 가 켠다)"""
 
@@ -12,6 +13,24 @@ from urllib.parse import urlsplit
 from ClosetVoice import assistant, picks
 from DataBase import ui
 from DataBase.Scripts.clients import get_supabase_client
+from Recommendation.graph import recommend as team_recommend
+
+_route = threading.local()  # 요청마다 스레드가 따로라서, 지금 요청이 /api/picks 인지 여기에 적는다
+
+
+def outfit(user, request, on_progress=None):
+    """원래 추천. 등록 화면으로 방금 넣은 옷은 아직 검색 목록에 없으므로 먼저 넣는다."""
+    try:
+        picks.index_new(str(user.id))
+    except Exception:  # 새 옷만 빠질 뿐 이미 들어 있는 옷으로는 추천할 수 있다
+        logging.exception("새 옷을 검색 목록에 넣지 못했습니다")
+    return team_recommend(user, request, on_progress=on_progress)
+
+
+def recommend(user, request, on_progress=None):
+    if getattr(_route, "picks", False):
+        return picks.recommend(user, request, on_progress or (lambda event: None))
+    return outfit(user, request, on_progress)
 
 
 def load_clothes():
@@ -43,9 +62,14 @@ class Handler(ui.WardrobeHandler):
         if path == "/api/assistant":
             if self._validate_access(check_origin=True):
                 self._assistant()
-        elif path == "/api/picks":  # 검사·진행 상황·오류 처리는 /api/outfit 것을 그대로 쓴다
-            self.path = "/api/outfit"
+        elif path == "/api/outfit":
             super().do_POST()
+        elif path == "/api/picks":  # 검사·진행 상황·오류 처리는 /api/outfit 것을 그대로 쓴다
+            self.path, _route.picks = "/api/outfit", True
+            try:
+                super().do_POST()
+            finally:
+                _route.picks = False
         else:
             self._send(404, b"Not found", "text/plain")
 
@@ -68,7 +92,7 @@ class Handler(ui.WardrobeHandler):
 
 
 # 이 프로그램 안에서만 바꿔 끼운다. 원래 서버(python -m DataBase.ui)에는 영향이 없다
-ui.WardrobeHandler, ui.recommend, ui.load_clothes = Handler, picks.recommend, load_clothes
+ui.WardrobeHandler, ui.recommend, ui.load_clothes = Handler, recommend, load_clothes
 
 if __name__ == "__main__":
     threading.Thread(target=assistant.keep_weather, daemon=True).start()

@@ -47,14 +47,15 @@ RULES = """너는 스마트 옷장의 개인 비서 '핏메이트'다. 사용자
 - none: 대답만으로 끝날 때. 개수, 무엇이 있는지, 날씨, 옷에 대한 질문, 인사
 - find: 특정한 옷이 어디 있는지 묻거나 꺼내려고 할 때. clothes 에 그 옷들의 번호(가장 맞는 것부터 최대 3벌). 화면이 위치를 읽고 칸에 불을 켠다
 - recommend: 입을 옷이나 코디를 추천해 달라고 할 때. query 에 앞 대화의 조건까지 합친 완전한 한 문장. 네가 직접 옷을 고르지 않는다. say 는 '출근 코디를 찾아볼게요.'처럼 시작하는 말
-- pick: [추천 중]인 옷에서 고를 때. picks 에 종류와 번호(1~3)
+- pick: [추천 중]인 코디 중 하나를 고를 때. picks 에 그 코디 번호 하나만 넣고 category 는 비운다
+- retry: [추천 중]인 코디가 마음에 들지 않아 같은 조건으로 다른 코디를 원할 때
 - view: 상의·하의·외투 목록 화면을 보여 달라고 할 때. category 에 종류
 - closet: 옷장 칸 화면을 보여 달라고 할 때
 - inbox: 확인할 옷(문 카메라가 못 알아본 옷) 목록을 보여 달라고 할 때
 - known: [확인할 옷] 중 하나가 이미 등록된 옷이라고 할 때. number 에 그 번호
 - register: 옷을 새로 등록하려 할 때. [확인할 옷] 중 하나면 number 에 그 번호, 아니면 비운다
 - end: 고맙다거나 됐다며 대화를 끝낼 때
-find, pick, view, closet, inbox, known, register 는 화면이 결과를 직접 말하므로 say 를 비운다."""
+find, pick, retry, view, closet, inbox, known, register 는 화면이 결과를 직접 말하므로 say 를 비운다."""
 
 
 class Turn(BaseModel):
@@ -70,7 +71,7 @@ class AssistantRequest(BaseModel):
 
 class Pick(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    category: Literal["top", "bottom", "outer"]
+    category: Literal["top", "bottom", "outer"] | None  # 코디를 고를 때는 비운다
     number: int
 
 
@@ -81,7 +82,17 @@ class Decision(BaseModel):
     off_topic: bool
     say: str
     action: Literal[
-        "none", "find", "recommend", "pick", "view", "closet", "inbox", "known", "register", "end"
+        "none",
+        "find",
+        "recommend",
+        "pick",
+        "retry",
+        "view",
+        "closet",
+        "inbox",
+        "known",
+        "register",
+        "end",
     ]
     clothes: list[int]
     query: str | None

@@ -9,9 +9,8 @@ from uuid import uuid4
 os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
 os.environ["LANGSMITH_TRACING"] = "false"
 
-from ClosetVoice.api import Handler, load_clothes
+from ClosetVoice.api import Handler, load_clothes, outfit
 from ClosetVoice.picks import recommend
-from DataBase import ui
 from DataBase.ui import WardrobeUser
 from Recommendation.errors import RecommendationUnavailable
 from Recommendation.schemas import RecommendationClarification, RecommendationRequest
@@ -57,20 +56,43 @@ class PicksTests(unittest.TestCase):
         with self.assertRaises(RecommendationUnavailable):
             self.run_picks(weather=WeatherLookupError("끊김"))
 
-    def test_served_at_its_own_address(self):
-        self.assertIs(ui.recommend, recommend)  # 이 서버에서는 종류별 3벌을 찾는다
+    def post(self, path):
         handler = object.__new__(Handler)
         body = json.dumps({"query": "출근 코디"}).encode()
         handler.headers = {"Host": "localhost:8501", "Content-Length": str(len(body))}
-        handler.path, handler.rfile, handler._send = "/api/picks", io.BytesIO(body), Mock()
+        handler.path, handler.rfile, handler._send = path, io.BytesIO(body), Mock()
         with (
             patch("DataBase.ui.get_wardrobe_user", return_value=WardrobeUser(uuid4())),
-            patch("DataBase.ui.recommend") as picks,
+            patch("ClosetVoice.api.team_recommend") as team,
+            patch("ClosetVoice.picks.recommend") as three,
+            patch("ClosetVoice.picks.index_new") as index,
         ):
-            picks.return_value.model_dump.return_value = {"matches": {}}
+            team.return_value.model_dump.return_value = {"outfits": []}
+            three.return_value.model_dump.return_value = {"matches": {}}
             handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], 200)
-        picks.assert_called_once()
+        return team, three, index
+
+    def test_outfit_is_the_team_recommendation_after_indexing_new_clothes(self):
+        team, three, index = self.post("/api/outfit")
+        index.assert_called_once()
+        team.assert_called_once()
+        three.assert_not_called()
+
+    def test_picks_is_served_at_its_own_address(self):
+        team, three, _ = self.post("/api/picks")
+        three.assert_called_once()
+        team.assert_not_called()
+        self.post("/api/outfit")  # 다음 요청은 다시 원래 추천으로 간다
+
+    def test_a_failed_indexing_does_not_stop_the_recommendation(self):
+        with (
+            patch("ClosetVoice.picks.index_new", side_effect=RuntimeError("끊김")),
+            patch("ClosetVoice.api.team_recommend", return_value="코디") as team,
+            self.assertLogs(level="ERROR"),
+        ):
+            self.assertEqual(outfit(WardrobeUser(uuid4()), "요청"), "코디")
+        team.assert_called_once()
 
     def test_closet_signs_all_photos_at_once(self):
         rows = [
