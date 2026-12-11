@@ -127,6 +127,30 @@ test('like Siri: the assistant understands free speech, remembers the talk, acts
  await hear('하의 보여줘');await says('하의 1벌이에요.');await until('듣고 있어요');                          // GPT 가 안 되면 아는 명령으로
  await hear('고마워');await says('네, 다음에 또 불러 주세요.');await until('"헤이 핏메이트"라고 불러 주세요');
 });
+test('a garment the user decided on is kept, and the rest is recommended around it',async()=>{
+ const coat={id:'o',name:'outer-01',color:'네이비',clothing_type:'블레이저',category:'outer',storage_location:'1'},all=[...clothes,coat],asked=[],answers=[
+  {action:'recommend',say:'네이비 블레이저에 맞춰 찾아볼게요.',query:'네이비 블레이저에 어울리는 코디',clothes:['o']},
+  {action:'recommend',say:'바지를 찾아볼게요.',query:'어울리는 바지',clothes:['o','t'],category:'bottom'},
+  {action:'recommend',say:'',query:'상의에 맞는 코디',clothes:['t','t2']},
+  {action:'recommend',say:'새로 찾아볼게요.',query:'내일 입을 코디',clothes:[]}];
+ const fetch=vi.fn(async(url,init)=>{
+  if(url==='/api/assistant'){asked.push(JSON.parse(init.body));const answer=answers.shift();return {ok:true,json:async()=>answer};}
+  const id=url==='/api/picks'&&JSON.parse(init.body).selected_clothing_id;
+  return {ok:true,json:async()=>url==='/api/clothes'?{clothes:all}:url==='/hub/unregistered'?{clothes:[]}:url==='/hub/led'?{ok:true}:{plan,matches:{top:clothes.slice(0,2),bottom:clothes.slice(2),outer:id?[]:[coat]},selected_clothing:id?{id,name:'outer-01',category:'outer'}:null}};
+ });
+ serve(fetch);
+ render(<App/>);await screen.findByText('2벌의 상의');
+ const until=text=>waitFor(()=>expect(screen.getByText(text)).toBeTruthy()),says=line=>waitFor(()=>expect(spoken.at(-1)).toBe(line)),sent=()=>JSON.parse(fetch.mock.calls.findLast(([url])=>url==='/api/picks')[1].body);
+ await until('"헤이 핏메이트"라고 불러 주세요');await hear('헤이 핏메이트');await until('듣고 있어요');
+ await hear('네이비 블레이저 입을 건데 뭐랑 입지');await says('네이비 블레이저에 어울리는 옷을 찾았어요. 상의를 골라 주세요. 1번 흰 셔츠, 2번 회색 맨투맨.');await until('듣고 있어요');
+ expect(sent().selected_clothing_id).toBe('o');expect(screen.getByRole('region',{name:'정한 옷'}).textContent).toContain('네이비 블레이저');
+ await hear('흰 셔츠도 정했으니까 바지만 추천해 줘');await says('네이비 블레이저, 흰 셔츠에 어울리는 옷을 찾았어요. 하의를 골라 주세요. 1번 검정 바지.');await until('듣고 있어요');
+ expect(asked[1].screen).toContain('[정한 옷] 네이비 블레이저');expect(sent().query).toBe('어울리는 바지 (이미 정한 옷: 네이비 블레이저, 흰 셔츠)');
+ await hear('1번');await says('흰 셔츠는 3번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 네이비 블레이저는 1번 칸에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
+ await hear('상의 입을 건데 뭐랑 입지');await says('어느 옷을 입으실 건가요? 흰 셔츠, 회색 맨투맨 중에서 말씀해 주세요.');await until('듣고 있어요');
+ await hear('그냥 처음부터 다시 추천해 줘');await says('어울리는 옷을 찾았어요. 상의를 골라 주세요. 1번 흰 셔츠, 2번 회색 맨투맨.');
+ expect(sent().selected_clothing_id).toBeNull();expect(screen.queryByRole('region',{name:'정한 옷'})).toBeNull();
+});
 test('denied microphone turns voice off and says why; a failed or empty transcription keeps listening',async()=>{
  let text=null;
  vi.stubGlobal('fetch',async url=>url==='/hub/transcribe'?{ok:text!==null,json:async()=>({text})}:{ok:true,json:async()=>({clothes})});
