@@ -1,0 +1,161 @@
+/* iOS(iPadOS) 느낌의 화면 테마. style.css 뒤에 불러와 색·글꼴·모양만 덮어쓴다(화면 구조와 기능은 그대로).
+   이 파일과 main.jsx 의 import 한 줄을 빼면 원래 모양으로 돌아간다. */
+:root {
+  --tint: #007aff;            /* iOS 기본 파랑: 누를 수 있는 것 */
+  --tint-soft: rgba(0, 122, 255, 0.1);
+  --bg: #f2f2f7;              /* 그룹 배경 */
+  --cell: #fff;               /* 그 위의 칸 */
+  --fill: rgba(118, 118, 128, 0.12);
+  --label: #1c1c1e;
+  --label-2: rgba(60, 60, 67, 0.6);
+  --separator: rgba(60, 60, 67, 0.12);
+  --red: #ff3b30;
+  --green: #34c759;
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  color: var(--label);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.2px;
+}
+body { background: var(--bg); }
+
+/* 버튼: 테두리 없이 옅은 회색 바탕 + 파란 글씨, 주요 버튼은 파란 캡슐 */
+button {
+  border: 0;
+  border-radius: 12px;
+  padding: 11px 18px;
+  background: var(--fill);
+  color: var(--tint);
+  font-weight: 600;
+  transition: transform 0.12s, background 0.2s, opacity 0.2s;
+}
+button:hover { background: rgba(118, 118, 128, 0.18); border-color: transparent; }
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { opacity: 0.35; }
+.primary, .primary:hover { background: var(--tint); color: #fff; border-color: transparent; border-radius: 999px; padding: 14px 26px; font-size: 17px; }
+.primary:hover { background: #0a6ce0; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid rgba(0, 122, 255, 0.45); outline-offset: 2px; }
+
+/* 사이드바: iPadOS 설정 앱처럼 */
+.sidebar { background: rgba(255, 255, 255, 0.72); backdrop-filter: saturate(180%) blur(20px); border-right: 1px solid var(--separator); }
+.brand { color: var(--label); font-size: 30px; font-weight: 800; letter-spacing: -1px; }
+.brand span { font-size: 17px; letter-spacing: -0.3px; font-weight: 700; }
+.brand small { color: var(--label-2); font-weight: 500; }
+.nav-label { color: var(--label-2); font-size: 13px; font-weight: 600; margin: 40px 14px 8px; }
+nav { gap: 2px; }
+nav button { color: var(--label); background: transparent; font-weight: 500; font-size: 17px; padding: 12px 14px; border-radius: 10px; }
+nav button:hover { background: var(--fill); }
+nav button[aria-current="page"] { background: var(--tint); color: #fff; font-weight: 600; }
+nav small { color: inherit; opacity: 0.6; font-size: 15px; font-weight: 500; }
+nav button:nth-child(4) { margin-top: 14px; }
+nav button:last-child { margin-top: 0; }
+.sidebar-note { color: var(--label-2); font-size: 13px; }
+.unread { background: var(--red); border-radius: 999px; opacity: 1; }
+
+/* 본문: 영어 작은 제목을 빼고 iOS 의 큰 제목으로 */
+.topline, .page-heading .eyebrow { display: none; }
+.page-heading { padding: 40px 0 18px; }
+h1 { font-size: 34px; font-weight: 800; letter-spacing: -0.8px; margin: 0 0 6px; }
+h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.4px; }
+h3 { font-size: 17px; font-weight: 600; letter-spacing: -0.3px; }
+p { color: var(--label-2); }
+.eyebrow { font-size: 13px; letter-spacing: 0; color: var(--label-2); font-weight: 500; }
+
+/* 칸(카드): 테두리 대신 흰 바탕과 둥근 모서리 */
+.card { border: 0; border-radius: 18px; background: var(--cell); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+.card.selected { outline: 3px solid var(--tint); outline-offset: 0; }
+.image { background: #fff; color: var(--label-2); border-radius: 0; }
+.image:hover { background: #fff; }
+.info { padding: 14px 16px 16px; }
+.detail { color: var(--label-2); }
+.place { color: var(--tint); font-size: 19px; }
+.badge { color: var(--tint); }
+.selection { background: var(--tint-soft); border-radius: 14px; color: var(--label); }
+.empty { border: 0; background: var(--cell); border-radius: 18px; color: var(--label-2); }
+.pagination span { color: var(--label-2); }
+
+/* 입력: iOS 그룹 표 안의 입력칸 */
+.prompt-panel { border: 0; border-radius: 22px; background: var(--cell); padding: 28px; }
+label { color: var(--label-2); font-weight: 600; font-size: 13px; margin: 20px 0 8px 4px; }
+input, textarea { border: 0; border-radius: 12px; background: var(--fill); padding: 14px 16px; font-size: 17px; }
+input:focus, textarea:focus { background: rgba(118, 118, 128, 0.08); }
+.hint { color: var(--label-2); margin-left: 4px; }
+
+/* 진행 상황: 토스 송금 화면처럼 얇은 막대 4칸. 지금 단계 이름은 바로 위 한 줄(result-status)이 말한다 */
+.result-status { color: var(--label); font-weight: 600; font-size: 17px; }
+.progress { display: flex; gap: 6px; margin: 10px 0 24px; }
+.progress li { flex: 1; height: 6px; padding: 0; border: 0; border-radius: 3px; background: rgba(118, 118, 128, 0.16); font-size: 0; overflow: hidden; }
+.progress li * { display: none; }
+.progress li[data-status="completed"] { background: var(--tint); }
+.progress li[data-status="running"], .progress li[data-status="retrying"] { background: linear-gradient(90deg, var(--tint) 0 30%, rgba(0, 122, 255, 0.25) 30% 100%); background-size: 200% 100%; animation: flow 1.1s linear infinite; }
+.progress li[data-status="error"] { background: var(--red); }
+@keyframes flow { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* 결과: 날씨, 추천 이유, 코디를 각각 흰 칸으로 */
+.weather { border: 0; border-radius: 22px; background: linear-gradient(160deg, #4aa3ff, #1e6ff0); color: #fff; padding: 22px 26px; }
+.weather .eyebrow, .weather p { color: rgba(255, 255, 255, 0.85); }
+.weather strong { color: #fff; font-size: 40px; font-weight: 300; letter-spacing: -1px; }
+.criteria { background: var(--cell); border-radius: 22px; }
+.criteria summary { color: var(--tint); font-weight: 600; }
+.criteria dd { color: var(--label-2); }
+.outfit { background: var(--cell); border: 0; border-radius: 22px; padding: 24px; margin-top: 20px; }
+.outfit .card { background: var(--bg); box-shadow: none; }
+.outfit .image { background: var(--bg); }
+.outfit > p { color: var(--label); font-weight: 600; }
+.retry small, .refine p { color: var(--label-2); }
+.refine { border: 0; background: var(--cell); border-radius: 22px; }
+.chip { background: var(--tint-soft); color: var(--tint); }
+.card-actions button[aria-pressed=true] { background: rgba(255, 59, 48, 0.1); color: var(--red); border: 0; }
+
+/* 옷장 칸, 확인할 옷, 등록 안내 */
+.rail li { border: 0; border-radius: 18px; background: var(--cell); }
+.rail li[data-empty="true"] { background: transparent; border: 1.5px dashed var(--separator); color: var(--label-2); }
+.rail img, .inbox li > img { background: var(--bg); border-radius: 12px; }
+.slot { color: var(--label); }
+.inbox li { border: 0; border-radius: 18px; background: var(--cell); }
+.door { border-radius: 16px; background: #fff4d6; color: #6b4e00; font-size: 19px; }
+.door[data-state="saved"] { background: var(--green); color: #fff; }
+.door[data-state="failed"], .door[data-state="early"], .door[data-state="offline"] { background: var(--red); color: #fff; }
+.register { background: var(--bg); border-radius: 22px; }
+
+/* 아래 음성 막대: 반투명 유리 */
+.voice { background: rgba(255, 255, 255, 0.78); backdrop-filter: saturate(180%) blur(20px); border-top: 1px solid var(--separator); }
+.voice[data-phase="listening"] { background: rgba(232, 242, 255, 0.85); }
+.voice-text strong { font-weight: 600; }
+.voice-text [role="alert"] { color: var(--red); }
+.realtime { color: var(--label-2); }
+
+
+/* iOS 는 한 화면에 꽉 찬 파란 버튼을 하나만 둔다: 코디마다 있는 버튼과 다시 받기는 옅은 파랑, 고른 코디만 진하게 */
+.outfit > .primary, .retry .primary { background: var(--tint-soft); color: var(--tint); }
+.outfit > .primary:hover, .retry .primary:hover { background: rgba(0, 122, 255, 0.16); }
+.outfit > .primary[aria-pressed="true"] { background: var(--tint); color: #fff; }
+.outfit:has(> .primary[aria-pressed="true"]) { box-shadow: 0 0 0 3px var(--tint); }
+
+/* 칸 번호는 작은 배지로. 카드 맨 아래 위치 줄(마지막 .detail)만 바꾼다. 오늘의 코디(.place)는 파란 글씨 그대로 */
+.info > .detail:not(:has(~ .detail)) { display: inline-block; margin-top: 8px; padding: 3px 10px; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 13px; font-weight: 600; }
+.wardrobe-grid .eyebrow { display: none; }  /* 상의 화면의 카드마다 '상의'를 또 쓰지 않는다 */
+nav small, .place, .info > .detail { font-variant-numeric: tabular-nums; }
+
+/* 실시간 대화: iOS 토글 스위치 */
+.realtime { display: inline-flex; align-items: center; gap: 10px; font-weight: 500; }
+.realtime input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 51px; height: 31px; margin: 0; padding: 0; border-radius: 999px; background: rgba(120, 120, 128, 0.16); position: relative; cursor: pointer; transition: background 0.25s; flex: none; }
+.realtime input[type="checkbox"]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.16); transition: transform 0.25s; }
+.realtime input[type="checkbox"]:checked { background: var(--tint); }
+.realtime input[type="checkbox"]:checked::before { transform: translateX(20px); }
+
+/* 누르는 느낌과 결과가 나타나는 움직임 */
+.card { transition: transform 0.15s; }
+.card:has(> button.image:active:not(:disabled)) { transform: scale(0.98); }
+.weather, .criteria, .outfit, .refine, .retry { animation: rise 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.outfit:nth-of-type(2) { animation-delay: 0.06s; }
+.outfit:nth-of-type(3) { animation-delay: 0.12s; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation: none !important; transition: none !important; }
+}
+
+/* 대기·거울 화면: 예전 초록빛 회색 글씨를 중립 회색으로. 화면 전체 단추라 누를 때 작아지지 않게 */
+.standby-hint { color: #8e8e93; font-weight: 500; letter-spacing: -0.2px; }
+.mirror .standby-hint { color: rgba(255, 255, 255, 0.8); }
+.standby.rest:active { transform: none; }
