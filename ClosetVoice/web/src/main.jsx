@@ -4,13 +4,13 @@ import {readOutfitResponse} from './api';
 import {useVoice} from './useVoice';
 import {quick} from './voice';
 import {Mirror,useMirror} from './mirror';
-import {alikeOf,ClosetMap,DemoDoor,demoMove,fetchDemo,fetchStrangers,Inbox,lightUp,Register,sayKnown,startRegistering} from './service';
+import {alikeOf,ClosetMap,DemoDoor,demoMove,fetchDemo,fetchStrangers,Inbox,isReal,lightUp,Register,sayKnown,startRegistering} from './service';
 import './style.css';
 
 const labels={top:'상의',bottom:'하의',outer:'외투',closet:'옷장 칸',inbox:'확인할 옷',register:'옷 등록',recommend:'추천 받기'},categories=['top','bottom','outer'];
 const stages={review:'코디 요청 확인',weather:'날씨 조회',plan:'어울리는 옷 찾기'};
 const statusLabels={pending:'대기',running:'진행 중…',completed:'완료',error:'실패',stopped:'중단'};
-// storage_location: 칸 번호면 옷장 안, 비어 있으면 옷장 밖
+// storage_location: 칸 번호(1~8)면 옷장 안, 비어 있으면 옷장 밖. 다른 번호는 서버(assistant.wardrobe)가 비운다
 const placeOf=location=>location?`${location}번 칸`:'옷장 밖';
 // DB 이름은 top-06 같은 코드라서 화면과 음성에는 '베이지 스웨터'처럼 부른다. 분석 전이라 색·종류가 없으면 '상의'
 const titleOf=item=>item.clothing_type?[item.color,item.clothing_type].filter(Boolean).join(' '):/^(top|bottom|outer)-/.test(item.name||'')?labels[item.category]:item.name||'이름 없는 옷';
@@ -57,6 +57,8 @@ export function App(){
   return ()=>controller.abort();
  },[reload]);
  useEffect(()=>()=>requestRef.current?.abort(),[]);
+ const [real,setReal]=useState(null);
+ useEffect(()=>{isReal().then(setReal);},[]);
  const [strangers,setStrangers]=useState([]),[lit,setLit]=useState(false),[target,setTarget]=useState(null),[asked,setAsked]=useState(null),[open,setOpen]=useState(null),[note,setNote]=useState(''),register=useRef(null);
  function navigate(key){if(key==='register'){openRegister(null);return;}if(view==='register'&&key!=='register')setReload(n=>n+1);setView(key);setPage(0);} // 등록하고 나오면 새 옷이 보이게 다시 불러온다
  /** garment: 보관함의 어느 옷을 등록하는지(U1). 메뉴로 열면 null: 새로 산 옷 */
@@ -117,7 +119,7 @@ export function App(){
    const data=await readOutfitResponse(response,event=>{if(!Object.hasOwn(stages,event.stage))return;setProgress(old=>({...old,[event.stage]:event.status}));setMessage(`${stages[event.stage]} · ${statusLabels[event.status]}`);});
    if(!response.ok||data.error||data.status==='needs_clarification'){if(data.status==='needs_clarification')needsFocus.current=true;throw new Error(data.error||data.message||'요청에 실패했습니다.');}
    // 추천 응답에는 색과 종류가 없어 옷장 목록에서 채운다
-   const full=item=>({...clothes.find(known=>known.id===item.id),...item}),fixed=data.selected_clothing&&full(data.selected_clothing);
+   const full=item=>{const known=clothes.find(one=>one.id===item.id);return {...known,...item,storage_location:known?.storage_location};},fixed=data.selected_clothing&&full(data.selected_clothing);
    data.worn=fixed?[fixed,...worn.slice(1)]:[]; // 추천은 한 벌만 기준으로 받으므로 나머지 정한 옷은 여기서 고른 것으로 둔다
    for(const key of categories)data.matches[key]=only&&key!==only||data.worn.some(item=>item.category===key)?[]:data.matches[key].map(full);
    setChosen(Object.fromEntries(data.worn.map(item=>[item.category,item])));setPlaces(null);
@@ -144,7 +146,7 @@ export function App(){
   const data=await fetchClothes(),found=ids.map(id=>data.find(item=>item.id===id)).filter(Boolean).slice(0,3);setClothes(data);
   if(!found.length)return '그런 옷은 찾지 못했어요. 색이나 종류로 다시 말씀해 주세요.';
   if(found.length===1&&found[0].storage_location)navigate('closet');
-  const on=await lightUp(found.map(item=>Number(item.storage_location)).filter(slot=>slot>=1&&slot<=8));
+  const on=await lightUp(found.map(item=>Number(item.storage_location)).filter(Boolean));
   return found.map(whereIs).join(' ')+(on?' 그 칸에 불을 켰어요.':'');
  }
  /** 말로 정한 옷들. 말로 정하지 않았으면 화면에서 눌러 둔 옷을 쓴다(지난번에 말로 정한 옷은 푼다) */
@@ -159,7 +161,7 @@ export function App(){
   try{
    const data=await fetchClothes(),found=Object.fromEntries(data.map(item=>[item.id,item.storage_location]));
    setClothes(data);setPlaces(found);
-   const on=await lightUp(categories.map(key=>Number(found[picked[key]?.id])).filter(slot=>slot>=1&&slot<=8));setLit(on);
+   const on=await lightUp(categories.map(key=>Number(found[picked[key]?.id])).filter(Boolean));setLit(on);
    return categories.filter(key=>picked[key]).map(key=>whereIs({...picked[key],storage_location:found[picked[key].id]})).join(' ')+(on?' 그 칸에 불을 켰어요.':'');
   }catch{setPlaces({error:'위치를 확인하지 못했습니다'});return '옷 위치를 확인하지 못했어요. 잠시 뒤에 어디 있는지 다시 물어봐 주세요.';}
  }
@@ -294,6 +296,8 @@ export function App(){
      {groups.length>0&&groups.every(key=>chosen[key])&&<section className="outfit" id="pick-done" aria-label="오늘의 코디"><h2>오늘의 코디</h2>{lit&&<p>옷이 있는 칸에 불을 켰습니다.</p>}<div className="match-grid">{categories.filter(key=>chosen[key]).map(key=><Card key={key} item={chosen[key]} place={places?places.error||placeOf(places[chosen[key].id]):'위치 확인 중…'}/>)}</div></section>}
     </>}</div>
    </section>
+   {real===false&&<form className="link-closet" action="/" onSubmit={()=>localStorage.setItem('linked','1')}><label htmlFor="closet-key">실제 옷장 연결</label><p>실제 옷장의 key 를 넣으면 거기 걸린 옷으로 추천받고, 고른 옷의 칸에 LED 가 켜집니다.</p>{new URLSearchParams(window.location.search).has('key')&&<p role="alert">key 가 맞지 않습니다.</p>}<input id="closet-key" name="key" type="password" autoComplete="off" required/><button className="primary">연결</button></form>}
+   {real&&localStorage.getItem('linked')&&<p className="link-closet">실제 옷장에 연결됨 · <a href="/?leave" onClick={()=>localStorage.removeItem('linked')}>내 앱 옷장으로 돌아가기</a></p>}
    <footer>사진 링크는 10분간 유효합니다. 사진이 만료되면 옷장을 새로고침해 주세요.</footer>
   </main>
   <VoiceBar voice={voice}/>

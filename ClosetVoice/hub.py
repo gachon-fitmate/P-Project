@@ -5,6 +5,7 @@
   POST /hub/registering   {"garment": "U1" 또는 null} 지금부터 등록하는 옷이 보관함의 어느 옷인지
   GET  /hub/registration  방금 등록이 DB 에 정말 저장됐는지 (다시 읽어서 확인한 결과)
   GET  /hub/door          문 열림/닫힘 (PI_DOOR 가 있을 때)
+  GET  /hub/closet        비서가 볼 실제 옷장: 문, LED 연결, 미등록 옷이 걸린 칸, 최근 드나든 옷
   POST /hub/transcribe    wav → {"text"} 한국어 받아쓰기 (OpenAI, OPENAI_API_KEY)
   POST /hub/live          {"sdp"} → {"sdp"} 실시간 대화(GPT-Live)를 연다. 소리는 브라우저와 OpenAI 가 바로 주고받는다
   GET/POST /hub/demo      시연: 진짜 문 카메라 사진으로 미등록 옷이 드나드는 흉내 (D1, D2 …). FITMATE_DEMO 폴더가 있을 때만
@@ -67,7 +68,7 @@ Interruption policy: 사용자가 말을 시작하면 문장 중간이라도 바
 
 Delegation policy:
 Backend tools:
-- 옷장: 등록된 옷과 위치(칸), 날씨, 코디 추천과 고르기, 확인할 옷, 옷 등록, 화면 넘기기, 칸에 불 켜기, 대화 끝내기
+- 옷장: 등록된 옷과 위치(칸), 실제 옷장의 상태(걸린 옷, 빈 칸, 문, LED, 드나든 기록), 날씨, 코디 추천과 고르기, 확인할 옷, 옷 등록, 화면 넘기기, 칸에 불 켜기, 대화 끝내기
 
 Delegate to the backend when:
 - 사용자가 무엇이든 묻거나 시키거나 고르거나 대답할 때. '1번', '응', '아니', '다음', '시작', '그만', '고마워' 같은 짧은 말도 넘긴다.
@@ -197,6 +198,17 @@ def strangers(track, out):
     return sorted(found, key=lambda v: v["since"], reverse=True)
 
 
+def recent(track, out, count=10):
+    """최근 드나든 옷, 새것부터. id 는 등록된 옷이면 DB id, 아니면 None"""
+    ids = out.parent / "db_cache/ids.json"
+    ids = json.loads(ids.read_text(encoding="utf-8")) if ids.exists() else {}
+    return [
+        {"time": e["to"], "action": e["action"], "kind": e["kind"]}
+        | {"id": ids.get(e["item"], e["item"] if len(e["item"]) == 36 else None)}
+        for e in track.Track({}, out, None, 0).moves()[: -count - 1 : -1]
+    ]
+
+
 def stored(client, row):
     """표의 줄과 저장소의 사진을 다시 읽어, 등록한 그대로 들어 있는지 본다"""
     got = (
@@ -285,6 +297,27 @@ GONE = ("source_path", "analysis_model", "analyzed_at")
 
 def without_gone(make):
     return lambda *args: {k: v for k, v in make(*args).items() if k not in GONE}
+
+
+ANALYSES = 30, 200  # 앱이 만든 옷장 하나 / 모두 합쳐 하루에 분석할 옷. 원래 옷장은 세지 않는다
+
+
+def capped(analyze):
+    """옷 한 벌마다 OpenAI 요금이 든다. 앱은 인터넷에서도 열리므로 끝을 둔다 (나머지 요청은 web/gate.js)"""
+    day, used = None, []
+
+    def limited(*args, **more):
+        nonlocal day, used
+        closet = CLOSET.get()
+        if closet:
+            if day != (today := time.strftime("%Y-%m-%d")):
+                day, used = today, []
+            if used.count(closet) >= ANALYSES[0] or len(used) >= ANALYSES[1]:
+                raise RuntimeError("오늘 등록할 수 있는 수를 넘었습니다. 내일 다시 해 주세요.")
+            used.append(closet)
+        return analyze(*args, **more)
+
+    return limited
 
 
 def watch_door(url, door):
@@ -387,6 +420,17 @@ def extend(app, key, closetcam, door_url=None, demo=None):
     def door_state():
         return {"door": None if CLOSET.get() else door["state"]}
 
+    @app.get("/hub/closet")
+    def closet():
+        if CLOSET.get():
+            raise HTTPException(404, "실제 옷장이 아닙니다.")
+        return {
+            "door": door["state"],
+            "led": led["sock"] is not None,
+            "strangers": [v["slot"] for v in strangers(track, out)],
+            "moves": recent(track, out),
+        }
+
     @app.post("/hub/transcribe")
     async def hear(request: Request):
         wav = b""
@@ -463,7 +507,7 @@ def main():
     sys.path.insert(0, vision)
     import server
     import uvicorn
-    from vision import db
+    from vision import db, llm
 
     create = server.create_app
 
@@ -482,6 +526,7 @@ def main():
         db.build_record, db.analysis_fields = map(
             without_gone, (db.build_record, db.analysis_fields)
         )
+        llm.analyze_garment = capped(llm.analyze_garment)
         save = db.register_garment  # server.py 는 쓸 때마다 가져온다
         db.register_garment = lambda *args, **more: registration().wrap(save)(*args, **more)
         serve(app, host="127.0.0.1", port=int(port), log_level="warning")

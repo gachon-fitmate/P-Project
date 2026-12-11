@@ -92,6 +92,17 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
         assert web.get("/hub/unregistered/U4/photo").status_code == 404
         assert web.get("/hub/unregistered/..%2F..%2Ftrack.py/photo").status_code == 404
         assert web.get("/hub/door").json() == {"door": "open"}
+        real = web.get("/hub/closet").json()
+        assert (real["door"], real["led"], real["strangers"]) == ("open", False, [None, None, 4])
+        assert [(m["action"], m["kind"], m["id"]) for m in real["moves"][:5]] == [
+            ("in", "미등록", None),
+            ("out", "미등록", None),
+            ("in", "등록", None),
+            ("in", "확인필요", None),
+            ("in", "등록", ids["top-1"]),
+        ], real
+        other = {"X-Closet": "00000000-0000-0000-0000-000000000009"}
+        assert web.get("/hub/closet", headers=other).status_code == 404
 
         # 등록: DB 에서 다시 읽어 확인돼야 saved
         photo = b"png"
@@ -226,6 +237,18 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
             "state": "failed"
         }  # 남의 등록과 섞이지 않는다
         assert len(web.get("/hub/unregistered").json()["clothes"]) == 1
+limited = hub.capped(lambda: "ok")
+assert [limited() for _ in range(hub.ANALYSES[1] + 1)][-1] == "ok"  # 원래 옷장
+hub.CLOSET.set("a")
+assert [limited() for _ in range(hub.ANALYSES[0])][-1] == "ok"
+try:
+    limited()
+    raise AssertionError("한도를 넘었다")
+except RuntimeError:
+    pass
+hub.CLOSET.set("b")
+assert limited() == "ok"
+hub.CLOSET.set(None)
 assert hub.without_gone(lambda name: {"name": name, "source_path": 1, "analyzed_at": 2})("a") == {
     "name": "a"
 }

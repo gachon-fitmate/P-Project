@@ -60,3 +60,29 @@ test('stream parser handles split Korean bytes and premature EOF',async()=>{
  expect(await readOutfitResponse({headers:new Headers({'Content-Type':'application/x-ndjson'}),body:stream},()=>{})).toEqual({message:'코디 완료'});
  await expect(readOutfitResponse({headers:new Headers({'Content-Type':'application/x-ndjson'}),body:new ReadableStream({start(c){c.close();}})},()=>{})).rejects.toThrow('연결이 끊어졌습니다');
 });
+test('when the outfit is settled the LEDs of its slots light up; only an app closet is offered the real one',async()=>{
+ const raw={...clothes[0],storage_location:'33번 칸',similarity:.9}; // 추천 응답의 위치는 쓰지 않는다
+ const outfit={ok:true,json:async()=>({plan:{reason:'',top:null,bottom:null,outer:null},matches:{top:[raw],bottom:[{...clothes[1],similarity:.8}],outer:[]},selected_clothing:null})};
+ const lit=[];let real=false;
+ vi.stubGlobal('fetch',vi.fn(async(url,options)=>{
+  if(url==='/api/clothes')return {ok:true,json:async()=>({clothes})};
+  if(url==='/hub/closet')return {ok:real,status:real?200:404,json:async()=>({})};
+  if(url==='/hub/led'){lit.push(JSON.parse(options.body).slots);return {ok:true,json:async()=>({ok:true})};}
+  return url==='/api/picks'?outfit:{ok:false,status:500};
+ }));
+ const {unmount}=render(<App/>);
+ expect(await screen.findByLabelText('실제 옷장 연결')).toBeTruthy();unmount();
+ real=true;const user=userEvent.setup();render(<App/>);
+ await screen.findByRole('button',{name:'흰 셔츠 선택'});
+ expect(screen.queryByLabelText('실제 옷장 연결')).toBeNull();
+ await user.click(screen.getByRole('button',{name:'추천 받기'}));
+ await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ const tops=(await screen.findByText('상의 고르기')).parentElement;
+ expect(within(tops).getByText('3번 칸')).toBeTruthy();
+ await user.click(within(tops).getByRole('button',{name:'흰 셔츠 선택'}));
+ expect(lit).toEqual([]); // 아직 하의를 안 골랐다
+ await user.click(within(screen.getByText('하의 고르기').parentElement).getByRole('button',{name:'검정 바지 선택'}));
+ expect(await screen.findByText('옷이 있는 칸에 불을 켰습니다.')).toBeTruthy();
+ expect(lit).toEqual([[3]]); // 옷장 밖인 하의는 빠진다
+});

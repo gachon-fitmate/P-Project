@@ -9,6 +9,8 @@ async function hub(path,body){
 export const fetchStrangers=()=>hub('unregistered').then(data=>data.clothes,()=>null);
 /** 고른 옷의 칸에 불을 켠다. 켜졌으면 true */
 export const lightUp=async slots=>slots.length>0&&hub('led',{slots}).then(()=>true,()=>false);
+/** 실제 옷장을 보고 있으면 true, 앱이 만든 옷장이면 false, 모르면 null */
+export const isReal=()=>hub('closet').then(()=>true,error=>error.message==='hub 404'?false:null);
 /** 시연용 문 카메라 사진 이름들(종류_색). 시연이 꺼져 있으면 빈 목록 */
 export const fetchDemo=()=>hub('demo').then(data=>data.photos||[],()=>[]);
 export const demoMove=move=>hub('demo',move);
