@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {readOutfitResponse} from './api';
 import {useVoice} from './useVoice';
 import {quick} from './voice';
+import {Mirror,useMirror} from './mirror';
 import {alikeOf,ClosetMap,DemoDoor,demoMove,fetchDemo,fetchStrangers,Inbox,lightUp,Register,sayKnown,startRegistering} from './service';
 import './style.css';
 
@@ -258,8 +259,9 @@ export function App(){
   talks.current={at:Date.now(),turns:[...turns,{role:'assistant',content:said.slice(0,1000)}]};
   return done;
  }
- const voice=useVoice(assist);
+ const voice=useVoice(assist),[mirror,openCloset]=useMirror(voice.phase,busy||view==='register');
  return <div className="app-shell">
+  {mirror&&<Mirror problem={voice.problem} onOpen={openCloset}/>}
   <aside className="sidebar"><a className="brand" href="#" onClick={event=>{event.preventDefault();navigate('top');}}>W<span>WARDROBE<small>나의 일상, 나의 옷장</small></span></a>
    <div className="nav-label">내 옷장</div><nav aria-label="주 메뉴">{Object.entries(labels).map(([key,label])=><button key={key} aria-current={view===key?'page':undefined} onClick={()=>navigate(key)}><span>{label}</span>{key==='inbox'&&strangers?.length>0&&<small className="unread">{strangers.length}</small>}{categories.includes(key)&&<small>{clothes.filter(item=>item.category===key).length}</small>}{key==='recommend'&&busy&&<small>진행 중</small>}</button>)}</nav>
    <div className="sidebar-note">가지고 있는 옷으로<br/>오늘의 새로운 조합을.</div>
