@@ -107,24 +107,26 @@ export function App(){
  useEffect(()=>{if(view!=='closet')return;const look=()=>refreshCloset().then(()=>setLoadError(''),error=>setLoadError(error.message));look();const timer=setInterval(look,10000);return ()=>clearInterval(timer);},[view]);
  function select(item){if(busy)return;setSelected(current=>current?.id===item?.id?null:item);setResult(null);setProgress(null);setMessage('');}
  function submit(event){event.preventDefault();request(query);}
- async function request(text){ // 추천 결과를 돌려준다. 실패하면 {error}
+ /** 추천 결과를 돌려준다. 실패하면 {error}. worn: 사용자가 입기로 정한 옷(종류마다 한 벌), only: 이 종류만 찾는다 */
+ async function request(text,worn=selected?[selected]:[],only=null){
   if(requestRef.current)return {error:'지금 코디를 찾고 있어요. 조금만 기다려 주세요.'};
   const controller=new AbortController();requestRef.current=controller;setBusy(true);setResult(null);setProgress({});setMessage('코디 추천을 시작합니다…');
   try{
-   const response=await fetch('/api/picks',{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({query:text.trim(),location:location.trim(),selected_clothing_id:selected?.id||null})});
+   const response=await fetch('/api/picks',{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({query:text.trim()+(worn.length>1?` (이미 정한 옷: ${worn.map(titleOf).join(', ')})`:''),location:location.trim(),selected_clothing_id:worn[0]?.id||null})});
    const data=await readOutfitResponse(response,event=>{if(!Object.hasOwn(stages,event.stage))return;setProgress(old=>({...old,[event.stage]:event.status}));setMessage(`${stages[event.stage]} · ${statusLabels[event.status]}`);});
    if(!response.ok||data.error||data.status==='needs_clarification'){if(data.status==='needs_clarification')needsFocus.current=true;throw new Error(data.error||data.message||'요청에 실패했습니다.');}
    // 추천 응답에는 색과 종류가 없어 옷장 목록에서 채운다
    const full=item=>({...clothes.find(known=>known.id===item.id),...item}),fixed=data.selected_clothing&&full(data.selected_clothing);
-   for(const key of categories)data.matches[key]=data.matches[key].map(full);
-   setChosen(fixed?{[fixed.category]:fixed}:{});setPlaces(null);
+   data.worn=fixed?[fixed,...worn.slice(1)]:[]; // 추천은 한 벌만 기준으로 받으므로 나머지 정한 옷은 여기서 고른 것으로 둔다
+   for(const key of categories)data.matches[key]=only&&key!==only||data.worn.some(item=>item.category===key)?[]:data.matches[key].map(full);
+   setChosen(Object.fromEntries(data.worn.map(item=>[item.category,item])));setPlaces(null);
    setResult(data);setMessage(groupsOf(data).length?'종류마다 한 벌씩 골라 주세요.':'조건에 맞는 코디를 만들 옷이 부족합니다. 요청이나 선택한 옷을 바꿔 주세요.');
    return data;
   }catch(error){if(error.name!=='AbortError'){setMessage(error.message);setProgress(old=>Object.fromEntries(Object.keys(stages).map(key=>[key,['completed','error'].includes(old?.[key])?old[key]:'stopped'])));}return {error:error.message};}
   finally{requestRef.current=null;setBusy(false);}
  }
  const visible=clothes.filter(item=>item.category===view),pages=Math.ceil(visible.length/8);
- const groupsOf=data=>categories.filter(key=>data?.matches[key].length),groups=groupsOf(result),fixed=result?.selected_clothing;
+ const groupsOf=data=>categories.filter(key=>data?.matches[key].length),groups=groupsOf(result);
  // 손을 대지 않고 고르므로 다음에 고를 종류(다 골랐으면 오늘의 코디)로 화면을 옮긴다
  useEffect(()=>{if(result&&groups.length)document.getElementById(`pick-${groups.find(key=>!chosen[key])||'done'}`)?.scrollIntoView?.({behavior:'smooth',block:'center'});},[result,chosen]);
  /** 고른 옷을 반영하고 다음에 할 말을 돌려준다: 남은 종류 묻기, 다 골랐으면 위치 안내. */
@@ -143,6 +145,13 @@ export function App(){
   if(found.length===1&&found[0].storage_location)navigate('closet');
   const on=await lightUp(found.map(item=>Number(item.storage_location)).filter(slot=>slot>=1&&slot<=8));
   return found.map(whereIs).join(' ')+(on?' 그 칸에 불을 켰어요.':'');
+ }
+ /** 말로 정한 옷들. 말로 정하지 않았으면 화면에서 눌러 둔 옷을 쓴다(지난번에 말로 정한 옷은 푼다) */
+ async function wear(ids){
+  if(!ids.length){if(selected?.spoken)setSelected(null);return selected&&!selected.spoken?[selected]:[];}
+  let list=clothes;if(ids.some(id=>!list.some(item=>item.id===id)))setClothes(list=await fetchClothes());
+  const worn=ids.map(id=>list.find(item=>item.id===id)).filter(Boolean);
+  setSelected(worn.length?{...worn[0],spoken:true}:null);return worn;
  }
  async function locate(picked){
   setPlaces(null);setLit(false);
@@ -197,11 +206,13 @@ export function App(){
   }
   if(order.type==='recommend'){
    if(requestRef.current)return '지금 코디를 찾고 있어요. 조금만 기다려 주세요.';
+   const worn=await wear(order.clothes||[]),twins=worn.filter((item,index)=>worn.some((one,at)=>at!==index&&one.category===item.category));
+   if(twins.length){setSelected(null);return `어느 옷을 입으실 건가요? ${twins.map(titleOf).join(', ')} 중에서 말씀해 주세요.`;} // 한 종류에 두 벌은 못 정한다
    navigate('recommend');setQuery(order.query);say(order.say||'코디를 찾아볼게요.');
-   const data=await request(order.query);
+   const data=await request(order.query,worn,worn.some(item=>item.category===order.category)?null:order.category);
    if(data.error)return data.error;
    if(!groupsOf(data).length)return '조건에 맞는 옷이 부족해요. 다르게 말씀해 주세요.';
-   return `어울리는 옷을 찾았어요. ${ask(data,{})}`; // 추천 이유는 길어서 화면으로만 보여 준다
+   return `${data.worn.length?`${data.worn.map(titleOf).join(', ')}에 `:''}어울리는 옷을 찾았어요. ${ask(data,{})}`; // 추천 이유는 길어서 화면으로만 보여 준다
   }
   if(order.type==='pick'||order.type==='where'){
    if(!groups.length)return '먼저 코디를 추천받아 주세요. 내일 입을 옷 추천해줘처럼 말씀하시면 돼요.';
@@ -223,7 +234,8 @@ export function App(){
  const talks=useRef({at:0,turns:[]});
  function onScreen(){ // GPT 에 알려 줄 지금 화면
   const inbox=strangers?.map((item,index)=>`${index+1}번 ${item.result} ${item.slot?`${item.slot}번 칸`:'칸 모름'}`).join(', ');
-  return `[확인할 옷] ${inbox||'없음'}`+(groups.length?`\n[추천 중] ${groups.map(key=>`${labels[key]} ${result.matches[key].map((item,index)=>`${index+1}번 ${titleOf(item)}${chosen[key]?.id===item.id?'(고름)':''}`).join(' ')}`).join(' / ')}`:'');
+  const worn=result?.worn.length?result.worn:selected?[selected]:[];
+  return `[확인할 옷] ${inbox||'없음'}`+(worn.length?`\n[정한 옷] ${worn.map(titleOf).join(', ')}`:'')+(groups.length?`\n[추천 중] ${groups.map(key=>`${labels[key]} ${result.matches[key].map((item,index)=>`${index+1}번 ${titleOf(item)}${chosen[key]?.id===item.id?'(고름)':''}`).join(' ')}`).join(' / ')}`:'');
  }
  /** 옷장 비서: 뜻이 뻔한 짧은 말은 바로 하고, 나머지는 GPT 가 이해한 대로 한다. GPT 가 안 되면 아는 명령만이라도 한다 */
  async function assist(order,say,text){
@@ -274,7 +286,8 @@ export function App(){
     <p className="result-status" role="status" aria-live="polite">{message}</p>
     {progress&&<ol className="progress" aria-label="코디 추천 진행 상황">{Object.entries(stages).map(([key,label])=><li key={key} data-status={progress[key]||'pending'}><span>{progress[key]==='completed'?'✓':progress[key]==='running'?'●':'○'} {label}</span><small>{statusLabels[progress[key]||'pending']}</small></li>)}</ol>}
     <div aria-busy={busy}>{result&&<>
-     <section className="criteria"><h2>AI가 생성한 유사도 검색 기준</h2><p>{result.plan.reason}</p><dl>{categories.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{fixed?.category===key?'직접 선택한 옷을 사용해 유사도 검색을 하지 않았습니다.':result.plan[key]?[result.plan[key].clothing_type,result.plan[key].style,...result.plan[key].details].join('. '):'이번 코디에서는 검색하지 않았습니다.'}</dd></div>)}</dl></section>
+     <section className="criteria"><h2>AI가 생성한 유사도 검색 기준</h2><p>{result.plan.reason}</p><dl>{categories.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{result.worn.some(item=>item.category===key)?'직접 선택한 옷을 사용해 유사도 검색을 하지 않았습니다.':result.plan[key]?[result.plan[key].clothing_type,result.plan[key].style,...result.plan[key].details].join('. '):'이번 코디에서는 검색하지 않았습니다.'}</dd></div>)}</dl></section>
+     {result.worn.length>0&&<section className="outfit" aria-label="정한 옷"><h2>정한 옷</h2><div className="match-grid">{result.worn.map(item=><Card key={item.id} item={item}/>)}</div></section>}
      {groups.map(key=><section className="outfit" id={`pick-${key}`} key={key}><h2>{labels[key]} 고르기</h2><div className="match-grid">{result.matches[key].map((item,index)=><Card key={item.id} item={item} number={index+1} selected={chosen[key]?.id===item.id} onSelect={()=>choose({[key]:item})}/>)}</div></section>)}
      {groups.length>0&&groups.every(key=>chosen[key])&&<section className="outfit" id="pick-done" aria-label="오늘의 코디"><h2>오늘의 코디</h2>{lit&&<p>옷이 있는 칸에 불을 켰습니다.</p>}<div className="match-grid">{categories.filter(key=>chosen[key]).map(key=><Card key={key} item={chosen[key]} place={places?places.error||placeOf(places[chosen[key].id]):'위치 확인 중…'}/>)}</div></section>}
     </>}</div>
