@@ -8,7 +8,7 @@ const BEFORE=16,SILENCE=25,LONGEST=469,SHORTEST=5; // 조각 수: 말 시작 전
 export function cutter({onStart,onEnd}){
  let floor=null,recent=[],cut=null,loud=0,quiet=0;
  const reset=()=>{recent=[];cut=null;};
- return {reset,cutting:()=>Boolean(cut),feed(frame){
+ return {reset,cutting:()=>Boolean(cut),mark(){loud=0;},feed(frame){
   let sum=0;for(const value of frame)sum+=value*value;
   const level=Math.sqrt(sum/frame.length);floor??=level; // 켰을 때의 방 소리에서 시작한다
   const voiced=level>Math.max(floor*LOUDER,QUIETEST);
@@ -40,14 +40,15 @@ const WORKLET=`registerProcessor('ears',class extends AudioWorkletProcessor{cons
 process([[sound]]){if(sound)for(const value of sound){this.frame[this.at++]=value;if(this.at===${FRAME}){this.port.postMessage(this.frame);this.frame=new Float32Array(${FRAME});this.at=0;}}return true;}});`;
 export const canHear=()=>Boolean(navigator.mediaDevices?.getUserMedia&&window.AudioWorkletNode);
 
-/** 마이크를 연다. onStart(), onEnd(wav|null), onLevel(크기 0~1), onLost(), onBlocked(막혔나) → {stream, on(켜기), skip(ms), close()} */
-export async function openEars({onStart,onEnd,onLevel,onLost,onBlocked}){
+/** 마이크를 연다. onFrame(소리 조각), onStart(), onEnd(wav|null), onLevel(크기 0~1), onLost(), onBlocked(막혔나)
+ *  → {stream, on(켜기), skip(ms), mark(여기부터 더 말했는지 본다: 더 없으면 onEnd(null)), close()} */
+export async function openEars({onFrame,onStart,onEnd,onLevel,onLost,onBlocked}){
  const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
  const context=new AudioContext({sampleRate:RATE}),code=URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}));
  try{await context.audioWorklet.addModule(code);}catch(error){stream.getTracks().forEach(track=>track.stop());context.close();throw error;}finally{URL.revokeObjectURL(code);}
  const node=new AudioWorkletNode(context,'ears'),cut=cutter({onStart,onEnd:frames=>onEnd(frames&&wav(frames))});
  let open=false,deaf=0;
- node.port.onmessage=({data})=>{if(!open||performance.now()<deaf&&!cut.cutting())return;onLevel(Math.min(1,cut.feed(data)*8));};
+ node.port.onmessage=({data})=>{if(!open||performance.now()<deaf&&!cut.cutting())return;onLevel(Math.min(1,cut.feed(data)*8));onFrame(data);};
  context.createMediaStreamSource(stream).connect(node).connect(context.destination); // 소리는 내지 않는다. 이어야 처리가 돈다
  stream.getAudioTracks()[0].onended=onLost;
  // 브라우저는 화면을 한 번이라도 누르기 전에는 소리 처리를 막을 수 있다. 아무 데나 누르면 풀린다
@@ -58,6 +59,7 @@ export async function openEars({onStart,onEnd,onLevel,onLost,onBlocked}){
  setTimeout(()=>{if(context.state==='suspended'){taps.forEach(name=>addEventListener(name,wake));onBlocked(true);}},700);
  return {stream,
   on(value){open=value;if(value)context.resume();else{cut.reset();onLevel(0);}},
+  mark:cut.mark,
   skip(ms){deaf=performance.now()+ms;}, // 우리가 낸 소리를 듣지 않게 잠깐 쉰다
   close(){open=false;free();context.onstatechange=null;stream.getAudioTracks()[0].onended=null;stream.getTracks().forEach(track=>track.stop());context.close();onLevel(0);},
  };

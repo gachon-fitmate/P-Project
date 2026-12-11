@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {canHear,openEars} from './ears';
 import {canTalk,converse,warm} from './live';
-import {command,wake} from './voice';
+import {afterWake,command,wake} from './voice';
+import {openWake} from './wakeword';
 
 const FOLLOW=10000; // 부른 뒤, 그리고 대답한 뒤 다음 말을 기다리는 시간(ms)
 const remember=(key,value)=>{try{value===null?localStorage.removeItem(key):localStorage.setItem(key,value);}catch{/* 저장소를 막은 브라우저: 다음에는 처음 상태로 켜진다 */}};
@@ -25,24 +26,28 @@ function chime(up){
   });
  }catch{/* 소리를 못 내는 기기에서는 화면으로만 알린다 */}
 }
+const silence=()=>{window.speechSynthesis?.cancel();window.FitmateApp?.hush();};
 function speak(text){
- const synth=window.speechSynthesis;
- if(!synth||!text)return Promise.resolve();
+ const synth=window.speechSynthesis,app=window.FitmateApp; // app: 안드로이드 앱의 목소리. 앱 안의 화면(WebView)에는 speechSynthesis 가 없다
+ if(!synth&&!app||!text)return Promise.resolve();
  return new Promise(resolve=>{
-  const voice=new SpeechSynthesisUtterance(text),timer=setTimeout(resolve,3000+text.length*250); // 끝났다는 신호가 안 오는 기기가 있다
+  const timer=setTimeout(resolve,3000+text.length*250); // 끝났다는 신호가 안 오는 기기가 있다
+  if(!synth){window.fitmateSpoken=()=>{clearTimeout(timer);resolve();};app.speak(text);return;}
+  const voice=new SpeechSynthesisUtterance(text);
   voice.lang='ko-KR';voice.onend=voice.onerror=()=>{clearTimeout(timer);resolve();};
   synth.cancel();synth.speak(voice);
  });
 }
 
 /** phase: off → idle(호출어 대기) → listening(명령 듣기) → busy(받아쓰기·처리) → speaking(대답) → listening …
- *  말한 부분만 잘라(ears.js) 서버에서 받아쓴다. 처리하거나 대답하는 동안에는 듣지 않아 제 목소리에 반응하지 않는다.
+ *  부르는 말은 기기 안에서 알아듣는다(wakeword.js). 부르기 전의 말은 서버로 보내지 않는다.
+ *  부른 뒤에는 말한 부분만 잘라(ears.js) 서버에서 받아쓴다. 처리하거나 대답하는 동안에는 듣지 않아 제 목소리에 반응하지 않는다.
  *  실시간 대화(live.js)가 켜져 있으면 부르는 순간 연결을 시작하고, 이어지면 live 로 넘어가 그쪽이 듣고 말한다.
  *  연결될 때까지와 연결이 안 될 때는 위의 순서 그대로라서 부르자마자 말해도 되고, 끊겨도 쓸 수 있다.
  *  onCommand(명령, say, 들은 말) 은 대답할 문장을, 대화를 끝낼 때는 {text,end:true} 를 돌려준다. */
 export function useVoice(onCommand){
  const [phase,setPhase]=useState('off'),[heard,setHeard]=useState(''),[reply,setReply]=useState(''),[problem,setProblem]=useState(''),[realtime,setRealtime]=useState(()=>canTalk()&&recall('realtime')!=='off');
- const live=useRef({phase:'off',ears:null,call:null,talking:false,queue:Promise.resolve(),timer:0,until:0,run:0,lock:null}).current;
+ const live=useRef({phase:'off',ears:null,call:null,talking:false,queue:Promise.resolve(),timer:0,until:0,run:0,lock:null,word:null,called:false}).current;
  const handler=useRef(onCommand);handler.current=onCommand;live.realtime=realtime;
 
  function go(next){live.phase=next;setPhase(next);}
@@ -65,21 +70,25 @@ export function useVoice(onCommand){
    else if(live.phase==='listening'&&!live.talking)handOver(); // 말하는 중이면 그 말은 여기서 마저 듣고 답할 때 넘긴다
   });
  }
+ /** 기기가 부르는 말을 들었다. 이어서 말하는 중일 수 있으니 그 말이 끝날 때까지 듣는다 */
+ function called(){
+  if(live.phase!=='idle')return;
+  setHeard('');setReply('');connect();
+  if(!live.talking){chime(true);return wait('listening',450);}
+  live.called=true;live.ears.mark();live.until=Date.now()+FOLLOW;go('listening');
+ }
  function handOver(){hush();go('live');live.call.listen();}
  async function hear(wav){
-  if(live.phase!=='listening'&&live.phase!=='idle')return;
-  const asked=live.phase==='listening',run=live.run;
-  if(asked){hush();go('busy');}
+  if(live.phase!=='listening')return;
+  const run=live.run,rest=live.called?afterWake:text=>wake(text)??text;
+  live.called=false;hush();go('busy');
   let text='';
   try{text=await transcribe(wav);setProblem('');}
-  catch{if(run===live.run){setProblem('받아쓰기 서버에 연결하지 못했습니다.');if(asked)wait('listening');}return;}
+  catch{if(run===live.run){setProblem('받아쓰기 서버에 연결하지 못했습니다.');wait('listening');}return;}
   if(run!==live.run)return;
-  if(!text){if(asked){setProblem('잘 못 들었어요. 다시 말씀해 주세요.');wait('listening');}return;}
+  if(!text){setProblem('잘 못 들었어요. 다시 말씀해 주세요.');return wait('listening');}
   setHeard(text);
-  const rest=asked?(wake(text)??text):wake(text);
-  if(rest===null)return; // 부르지 않은 말은 흘려보낸다
-  if(!asked)connect();
-  if(rest){hush();return act(rest);}
+  if(rest(text))return act(rest(text));
   setReply('');chime(true);wait('listening',450);
  }
  async function answer(text,next='listening'){
@@ -110,21 +119,30 @@ export function useVoice(onCommand){
   let ears;
   try{
    ears=await openEars({
+    onFrame(frame){if(live.phase==='idle')live.word?.feed(frame);},
     onStart(){live.talking=true;},
-    onEnd(wav){live.talking=false;live.until=Math.max(live.until,Date.now()+1000);if(wav)live.queue=live.queue.then(()=>hear(wav)).catch(()=>{});else if(live.phase==='listening'&&live.call?.open())handOver();},
+    onEnd(wav){
+     live.talking=false;live.until=Math.max(live.until,Date.now()+1000);
+     if(live.phase!=='listening')return; // 부르지 않은 말은 흘려보낸다
+     if(wav)live.queue=live.queue.then(()=>hear(wav)).catch(()=>{});
+     else if(live.called){live.called=false;chime(true);wait('listening',450);} // 부르기만 했다
+     else if(live.call?.open())handOver();
+    },
     onLevel(level){document.documentElement.style.setProperty('--level',level.toFixed(2));},
     onBlocked(blocked){setProblem(blocked?'화면을 아무 데나 한 번 눌러 주세요. 그때부터 듣습니다.':'');},
     onLost(){close();go('off');setProblem('마이크 연결이 끊겼습니다. 다시 켜 주세요.');},
    });
   }catch(error){close();go('off');setProblem(DENIED[error.name]||'마이크를 켜지 못했습니다.');return;}
   if(run!==live.run){ears.close();return;} // 여는 동안 껐다
-  live.ears=ears;if(live.realtime)warm();live.timer=setInterval(quiet,500);if(auto===true)wait('idle');else answer('음성을 켰어요. 헤이 핏메이트라고 불러 주세요.','idle');
+  live.ears=ears;
+  openWake(called).then(word=>{if(live.ears===ears)live.word=word;},()=>{if(live.ears===ears)setProblem('부르는 말 인식기를 켜지 못했습니다. 동그란 버튼을 눌러 말씀해 주세요.');});
+  if(live.realtime)warm();live.timer=setInterval(quiet,500);if(auto===true)wait('idle');else answer('음성을 켰어요. 헤이 핏메이트라고 불러 주세요.','idle');
  }
- function close(){live.run++;clearInterval(live.timer);live.talking=false;live.call?.close();live.call=null;live.ears?.close();live.ears=null;window.speechSynthesis?.cancel();live.lock?.release().catch(()=>{});live.lock=null;}
+ function close(){live.run++;clearInterval(live.timer);live.talking=false;live.call?.close();live.call=null;live.ears?.close();live.ears=live.word=null;live.called=false;silence();live.lock?.release().catch(()=>{});live.lock=null;}
  function stop(){close();setReply('');go('off');remember('voice','off');} // 사용자가 끄면 다음에 열어도 꺼져 있다
- function talk(){live.run++;window.speechSynthesis?.cancel();hush();setReply('');setHeard('');setProblem('');chime(true);wait('listening',450);connect();} // 호출어 대신 버튼. 말하는 중에 누르면 끊고 다시 듣는다
+ function talk(){live.run++;live.called=false;silence();hush();setReply('');setHeard('');setProblem('');chime(true);wait('listening',450);connect();} // 호출어 대신 버튼. 말하는 중에 누르면 끊고 다시 듣는다
  /** 화면이 먼저 말을 걸 때(등록 안내). 꺼져 있거나 명령을 처리하는 중에는 말하지 않는다 */
- function tell(text){if(live.phase==='live')live.call.say(text);else if(live.phase!=='off'&&live.phase!=='busy'){window.speechSynthesis?.cancel();answer(text);}}
+ function tell(text){if(live.phase==='live')live.call.say(text);else if(live.phase!=='off'&&live.phase!=='busy'){silence();answer(text);}}
  useEffect(()=>{
   const back=()=>{if(document.visibilityState==='visible'&&live.phase!=='off')awake();};
   document.addEventListener('visibilitychange',back);

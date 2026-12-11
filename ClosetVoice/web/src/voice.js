@@ -9,6 +9,9 @@ export function wake(text){
  return found&&text.slice(found.index+found[0].length).replace(/^[\s,.!?~]+/,'').trim();
 }
 
+/** 기기가 이미 부르는 말을 들은 문장에서 그 뒤의 명령만. 받아쓰기가 부르는 말을 어떻게 적었든 '메이트' 비슷한 데까지 뗀다 */
+export const afterWake=text=>wake(text)??text.replace(/^.{0,12}?(?:메이[트드터크]|메[잇트]|mates?)(?:야|아)?[\s,.!?~]*/i,'').trim();
+
 const VIEWS=[['top',/상의|윗옷|웃옷/],['bottom',/하의|바지|치마/],['outer',/외투|아우터|겉옷/]];
 const SHOW='(?:좀)?(?:보여줘|보여주세요|보여줄래|보여|보기|볼래|열어줘|열어|으로가줘|로가줘|넘겨줘|넘겨|으로|로)?(?:요)?';
 const CATEGORY=VIEWS.map(([,word])=>word.source).join('|');
