@@ -9,16 +9,18 @@ import base64
 import hashlib
 import io
 import os
-from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from dotenv import load_dotenv
 from PIL import Image
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, create_model
 from tqdm import tqdm
 
 from app_tracing import OpenAI, observe
+from DataBase.garment_attributes import ATTRIBUTES, CATEGORY_NAMES, choices
 from DataBase.prompts import CLOTHES_ANALYSIS_PROMPT
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -27,18 +29,24 @@ PROJECT_ROOT = (
 )
 
 
-class ClothingAnalysis(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    is_single_clothing_item: bool
-    clothing_type: str | None
-    colors: list[str]
-    pattern: str | None
-    sleeve_length: str | None
-    garment_length: str | None
-    apparent_fit: str | None
-    visible_details: list[str]
-    style_suggestions: list[str]
-    description: str
+@cache
+def analysis_schema(category: str) -> type[BaseModel]:
+    """카테고리별 응답 형식. 값 목록이 있는 항목은 DataBase.garment_attributes 안에서만 고른다."""
+
+    def one_of(name: str):
+        return Literal[tuple(choices(name, category))]
+
+    return create_model(
+        f"ClothingAnalysis_{category}",
+        __config__=ConfigDict(extra="forbid"),
+        is_single_clothing_item=(bool, ...),
+        clothing_type=(one_of("clothing_type"), ...),
+        colors=(list[one_of("colors")], ...),
+        pattern=(one_of("pattern"), ...),
+        sleeve_length=(one_of("sleeve_length"), ...),
+        garment_length=(one_of("garment_length"), ...),
+        description=(str, ...),
+    )
 
 
 def needs_analysis(row: dict, force: bool = False) -> bool:
@@ -49,7 +57,9 @@ def needs_analysis(row: dict, force: bool = False) -> bool:
     )
 
 
-def analyze_image(ai, payload: bytes, model: str) -> ClothingAnalysis:
+def analyze_image(ai, payload: bytes, model: str, category: str) -> BaseModel:
+    if category not in CATEGORY_NAMES:
+        raise ValueError(f"Unknown clothing category: {category}")
     if not 0 < len(payload) <= 6 * 1024 * 1024:
         raise ValueError("Image must be between 1 byte and 6 MiB")
     with Image.open(io.BytesIO(payload)) as image:
@@ -68,7 +78,10 @@ def analyze_image(ai, payload: bytes, model: str) -> ClothingAnalysis:
             {
                 "role": "user",
                 "content": [
-                    {"type": "input_text", "text": "사진의 의류 한 벌을 분석해주세요."},
+                    {
+                        "type": "input_text",
+                        "text": f"카테고리: {CATEGORY_NAMES[category]}. 사진의 의류 한 벌을 분석해주세요.",
+                    },
                     {
                         "type": "input_image",
                         "image_url": f"data:{mime};base64,{encoded}",
@@ -77,7 +90,7 @@ def analyze_image(ai, payload: bytes, model: str) -> ClothingAnalysis:
                 ],
             }
         ],
-        text_format=ClothingAnalysis,
+        text_format=analysis_schema(category),
         max_output_tokens=2000,
         store=False,
     )
@@ -86,6 +99,8 @@ def analyze_image(ai, payload: bytes, model: str) -> ClothingAnalysis:
         raise ValueError("Model refused or returned incomplete/unparseable output")
     if not result.is_single_clothing_item or not result.description.strip():
         raise ValueError("No usable description of a single clothing item")
+    # 개수 제한은 응답 형식으로 강제하지 않고 받은 뒤에 자른다 (vision_model1과 같은 방식).
+    result.colors = result.colors[: ATTRIBUTES["colors"]["max_items"]]
     return result
 
 
@@ -108,7 +123,7 @@ def process_one(db, ai, row: dict, model: str) -> None:
     payload = db.storage.from_(row["image_bucket"]).download(row["image_path"])
     if hashlib.sha256(payload).hexdigest() != row["image_sha256"]:
         raise ValueError("Storage image hash differs from the clothes record")
-    result = analyze_image(ai, payload, model)
+    result = analyze_image(ai, payload, model, row["category"])
     saved = guarded_update(
         db,
         row,
@@ -119,8 +134,6 @@ def process_one(db, ai, row: dict, model: str) -> None:
             "attributes": result.model_dump(exclude={"description"}),
             "analysis_status": "completed",
             "analyzed_image_sha256": row["image_sha256"],
-            "analysis_model": model,
-            "analyzed_at": datetime.now(timezone.utc).isoformat(),
             "analysis_error": None,
         },
     )
@@ -134,8 +147,8 @@ def iter_rows(db, user_id: str):
         rows = (
             db.table("clothes")
             .select(
-                "id,user_id,image_bucket,image_path,image_sha256,description,"
-                "analysis_status,analyzed_image_sha256,attributes,analysis_model,analyzed_at,analysis_error"
+                "id,user_id,category,image_bucket,image_path,image_sha256,description,"
+                "analysis_status,analyzed_image_sha256,attributes,analysis_error"
             )
             .eq("user_id", user_id)
             .order("id")

@@ -158,6 +158,9 @@ jobs:
           PUBLIC_HOST: ${{ secrets.PUBLIC_HOST }}
           PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN }}
           PROD_PORT: ${{ secrets.PROD_PORT }}
+          ALERT_SMTP_USERNAME: ${{ secrets.ALERT_SMTP_USERNAME }}
+          ALERT_SMTP_PASSWORD: ${{ secrets.ALERT_SMTP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
         run: |
           set -euo pipefail
           umask 077
@@ -176,6 +179,7 @@ jobs:
               "LANGSMITH_TRACING", "LANGSMITH_API_KEY",
               "LANGSMITH_AGENT_ID", "LANGSMITH_ENDPOINT",
               "PUBLIC_HOST", "PUBLIC_ORIGIN", "PROD_PORT",
+              "ALERT_SMTP_USERNAME", "ALERT_SMTP_PASSWORD", "ALERT_EMAIL_TO",
           ]
           required = [
               "SUPABASE_URL", "SUPABASE_KEY", "IMPORT_USER_ID", "OPENAI_API_KEY",
