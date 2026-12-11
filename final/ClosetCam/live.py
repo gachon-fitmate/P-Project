@@ -367,7 +367,9 @@ def fast(f, hw):
                 init(self, *a, **k)
                 self.set_property({"CACHE_DIR": str(OV / "cache")})
             openvino.Core.__init__, openvino.Core.cached = cached, True
-        dev = "xpu" if want != "cpu" and "GPU" in openvino.Core().available_devices else "cpu"  # ultralytics: xpu = Intel GPU
+        c = openvino.Core()  # OpenVINO also lists an AMD card as "GPU", and crashes the process on it (12-11, RX 500 series)
+        intel = any(d.startswith("GPU") and "Intel" in c.get_property(d, "FULL_DEVICE_NAME") for d in c.available_devices)
+        dev = "xpu" if want != "cpu" and intel else "cpu"  # ultralytics: xpu = Intel GPU
         y = YOLO(str(m), task=yolo(f).task)
         y(np.zeros((*hw, 3), np.uint8), imgsz=list(hw), verbose=False, device=dev)  # the GPU compiles it now, not mid-move
         print(f"OpenVINO 사용: {f.name} {hw[0]}x{hw[1]} {dev}", flush=True)

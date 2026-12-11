@@ -191,12 +191,14 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 
 | 폴더 | 내용 | 가져온 곳 |
 |---|---|---|
-| `ClosetCam/` | 문 카메라 판정, 파이 프로그램(`pi/`), LED(`esp_led*/`, `pi_led.py`) | `orbbec_doorcam` `5b4fcc3` |
+| `ClosetCam/` | 문 카메라 판정, 파이 프로그램(`pi/`), LED(`esp_led*/`, `pi_led.py`) | `orbbec_doorcam` `5b4fcc3` + AMD 그래픽카드에서 멈추던 것 수정(`live.py`) |
 | `ClosetCam/models/incam/` | 내부 카메라 모델과 8칸 좌표 | `jy_incam` `497d7a6` |
 | `ClosetVoice/` | 사이트(토스 스타일), 음성, 추천·비서 API, 앱(`android/`) | `voice_ui` `1038492` + 12-11 새 화면 |
 | `DataBase/`, `Recommendation/`, `app_tracing.py` | 팀 DB 연결과 코디 추천 | `voice_ui` `1038492` |
 | `vision_model1/` | 옷 등록 | `main` `86fd686` |
 | `ClosetLight/` | 천장 조명 앱 | `orbbec_doorcam` `5b4fcc3` |
+
+**확인한 범위 (2026-12-11, Windows 11, AMD Ryzen 5 5600, NVIDIA 없음)**: 빈 폴더에 새로 받아 `setup.ps1` → `test.ps1` 모두 통과 → `run.ps1`로 전부 켜기(파이 자리에는 녹화 영상) → 추천 한 번 끝까지 → 앱 3개 빌드. `pi_install.ps1`은 파이를 흉내 낸 폴더로만 시험했습니다. **새 PC에서 처음 확인해야 하는 것**: NVIDIA 그래픽카드로 판정, `pi_install.ps1`과 ESP32 펌웨어를 실제 기기에, 태블릿 앱 설치.
 
 함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [`ClosetCam/pi`의 설명](../ClosetCam/pi/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
 

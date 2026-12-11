@@ -22,7 +22,7 @@ if ($LASTEXITCODE) {
 Write-Host '== 프로그램과 모델 복사' -ForegroundColor Cyan
 Remote 'mkdir -p fitmate/tools fitmate/incam/models fitmate/esp/2pin fitmate/esp/neopixel fitmate/logs'
 $pi5 = 'ClosetCam\pi'
-Send @("$pi5\pi_stream.py", "$pi5\incam_events.py", "$pi5\pair_log.py", "$pi5\setup.sh", 'ClosetCam\pi_led.py') ''
+Send @("$pi5\pi_stream.py", "$pi5\incam_events.py", "$pi5\pair_log.py", "$pi5\setup.sh", 'ClosetCam\pi_cam.py', 'ClosetCam\pi_led.py') ''
 Send @("$pi5\run_here.sh", "$pi5\restart_here.sh", "$pi5\boot.sh", "$pi5\run_led.sh", "$pi5\flash_esp.sh", "$pi5\add_school_wifi.sh") 'tools/'
 $incam = 'ClosetCam\models\incam'
 Send @("$incam\hanger_runtime.py", "$incam\hanger_pi.py", "$incam\door_sensor.py", "$incam\hanger_pi.json") 'incam/'
