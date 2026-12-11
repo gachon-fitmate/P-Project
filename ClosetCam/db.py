@@ -6,11 +6,11 @@ Unset -> off: everything stays on this PC exactly as before.
           The DB keeps one photo per garment: back.* / side.* put in the same folder by hand stay local and are used too.
   push(e): after a move of a DB garment, the columns the table has get it; what it has no column for -> db_local.jsonl.
   place(item, slot): the inside camera saw it hung on rail slot 1-8 (live.py pairs the cameras) -> storage_location.
-  storage_location says both (user, 12-10): a slot number = in the closet, on that slot; null = out (push() of a 출고 empties
+  storage_location says both (user, 12-10): a slot number 1-8 = in the closet, on that slot; null or any other number = out (push() of a 출고 empties
           it). is_available is neither read nor written. A 입고 the inside camera did not pair has no slot: it stays null.
   inside(): storage_location as pulled: a DB garment starts in or out of the closet as the DB says (track.Track inside=).
 Unregistered / unsure garments have no row: they stay in the local log (track.jsonl) only."""
-import json, os, shutil
+import json, os, re, shutil
 from datetime import datetime
 from pathlib import Path
 import requests
@@ -75,7 +75,7 @@ def inside():
     out = {}
     for k, i in ids().items():
         if (f := CACHE / i / "row.json").exists() and "storage_location" in (r := json.loads(f.read_text(encoding="utf-8"))):
-            out[k] = r["storage_location"] not in (None, "")
+            out[k] = bool(re.fullmatch("[1-8](번 칸)?", r["storage_location"] or ""))  # any other number is not on the rail
     return out
 
 

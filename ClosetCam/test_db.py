@@ -64,6 +64,10 @@ def test_db():
         assert db.push({**e, "action": "out"}) == ["location_verified_at", "storage_location"]  # 출고: null
         assert seen[-1][2]["storage_location"] is None and "is_available" not in seen[-1][2]
         assert db.inside() == {"셔츠": False, "셔츠·2222": False}
+        f = db.CACHE / "22222222-bbbb" / "row.json"
+        for said, inn in (("8번 칸", True), ("33번 칸", False), ("3", True), ("0", False)):  # the rail has slots 1-8 only
+            f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "storage_location": said}), encoding="utf-8")
+            assert db.inside()["셔츠·2222"] is inn, said
         assert db.push({**e, "item": "U3"}) == []  # unregistered: no row
         ROWS.pop()
         db.pull()  # gone from the DB: gone here
