@@ -2,10 +2,11 @@ from collections.abc import Callable, Mapping
 from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy
 
 from app_tracing import graph_config, langfuse, propagate_attributes
 
-from .errors import RecommendationUnavailable
+from .errors import RecommendationError, RecommendationUnavailable
 
 """코디 추천의 분기와 실행 순서를 정의한다.
 
@@ -55,11 +56,6 @@ state.py와 nodes.py가 구현되면 build_graph에 상태 타입과 노드를 �
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
-# │ rank_by_preferences              │
-# │ Supabase 선호도순 ·동점은 유사도순│
-# └────────────────┬─────────────────┘
-#                  ▼
-# ┌──────────────────────────────────┐
 # │ select_outfits                   │
 # │ 상위 3개 + 평균 유사도 0.85 이상  │
 # │ 최대 3개 추가 · 선택한 옷은 고정  │
@@ -67,7 +63,7 @@ state.py와 nodes.py가 구현되면 build_graph에 상태 타입과 노드를 �
 #                  ▼
 # ┌──────────────────────────────────┐
 # │ save_recommendation              │
-# │ 사진 URL 생성 및 추천 이력 저장   │
+# │ 사진 URL 생성 및 응답 구성        │
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
@@ -79,10 +75,60 @@ _STEPS = (
     "analyze_intent",
     "generate_outfit_plan",
     "retrieve_candidates",
-    # "rank_by_preferences",  # Disabled until preference ranking is implemented.
     "select_outfits",
     "save_recommendation",
 )
+
+# 외부 호출이 있는 노드만 재시도한다. select_outfits, request_reentry는 제외한다.
+_RETRIED_NODES = frozenset(
+    {
+        "review_intent",
+        "load_selected_clothing",
+        "fetch_weather",
+        "analyze_intent",
+        "generate_outfit_plan",
+        "retrieve_candidates",
+        "save_recommendation",
+    }
+)
+
+
+def _retry_mode(exc: Exception) -> str:
+    """classify() 결과로 재시도 방식을 정한다. 분류할 수 없는 예외는 재시도하지 않는다."""
+    from .error_mapping import classify
+
+    error = classify(exc)
+    if not isinstance(error, RecommendationError):
+        return "never"
+    if error.retry == "transient" and error.service == "openai":
+        # OpenAI SDK가 max_retries로 Retry-After를 따르며 이미 재시도했다.
+        return "never"
+    return error.retry
+
+
+# LangGraph는 목록에서 처음 일치하는 정책을 쓴다. 대기 시간에는 0~1초 지터가 더해진다.
+RETRY_POLICIES = (
+    RetryPolicy(
+        initial_interval=0.5,
+        backoff_factor=2.0,
+        max_interval=4.0,
+        max_attempts=3,
+        retry_on=lambda exc: _retry_mode(exc) == "transient",
+    ),
+    RetryPolicy(
+        initial_interval=0.5,
+        max_attempts=2,
+        retry_on=lambda exc: _retry_mode(exc) == "once",
+    ),
+)
+
+
+def _retry_limit(exc: Exception) -> int:
+    """exc에 적용될 정책의 최대 시도 횟수. 재시도하지 않는 오류는 0."""
+    for policy in RETRY_POLICIES:
+        if policy.retry_on(exc):
+            return policy.max_attempts
+    return 0
 
 
 def _route_request(
@@ -111,17 +157,25 @@ def build_graph(
 
     retrieve_candidates는 사용자 보유 의류에서 필요한 종류별 최고 후보를 먼저
     확보하고 유사도 순으로 최대 10개 후보를 채운다.
-    선호도 정렬은 비활성화되어 검색 후보를 유사도 기준으로 조합합니다.
-    select_outfits는 상위 3개와 유사도가 매우 높은 후보를 최대 3개 더 선택한다.
-    save_recommendation은 표시용 결과를 만들고 반환 전에 추천 이력을 저장한다.
+    select_outfits는 후보를 유사도 기준으로 조합해 상위 3개와 유사도가 매우 높은
+    조합을 최대 3개 더 선택한다.
+    save_recommendation은 사진 URL을 붙여 표시용 결과를 만든다. 결과는 저장하지 않는다.
+
+    외부 호출이 있는 노드는 RETRY_POLICIES로 재시도한다. 일시적 오류(날씨, Supabase,
+    Chroma)는 최대 3회, LLM 응답 미완료는 최대 2회 실행한다.
     """
+
+    def add(name: str) -> None:
+        policy = RETRY_POLICIES if name in _RETRIED_NODES else None
+        graph.add_node(name, nodes[name], retry_policy=policy)
+
     graph = StateGraph(state_schema)
-    graph.add_node("review_intent", nodes["review_intent"])
-    graph.add_node("request_reentry", nodes["request_reentry"])
+    add("review_intent")
+    add("request_reentry")
     graph.add_edge(START, "review_intent")
-    graph.add_node("load_selected_clothing", nodes["load_selected_clothing"])
+    add("load_selected_clothing")
     for step in _STEPS:
-        graph.add_node(step, nodes[step])
+        add(step)
 
     graph.add_conditional_edges(
         "review_intent",
@@ -151,41 +205,59 @@ def recommend(user, payload, on_progress=None):
         raise RecommendationUnavailable(
             "추천 그래프에 상태와 노드가 아직 연결되지 않았습니다."
         ) from None
+    from .error_mapping import classify
+    from .failure import attach_context
 
-    nodes = recommendation_nodes
-    if on_progress is not None:
-        # Emit at the real node boundaries; no timer-based simulated progress.
-        boundaries = {
-            "review_intent": ("review", True, True),
-            "fetch_weather": ("weather", True, True),
-            "analyze_intent": ("plan", True, False),
-            "generate_outfit_plan": ("plan", False, True),
-            "retrieve_candidates": ("combine", True, False),
-            "select_outfits": ("combine", False, False),
-            "save_recommendation": ("combine", False, True),
-            "load_selected_clothing": ("review", False, False),
-        }
+    # Emit at the real node boundaries; no timer-based simulated progress.
+    boundaries = {
+        "review_intent": ("review", True, True),
+        "fetch_weather": ("weather", True, True),
+        "analyze_intent": ("plan", True, False),
+        "generate_outfit_plan": ("plan", False, True),
+        "retrieve_candidates": ("combine", True, False),
+        "select_outfits": ("combine", False, False),
+        "save_recommendation": ("combine", False, True),
+        "load_selected_clothing": ("review", False, False),
+    }
+    # 요청마다 새로 만들어 최종 실패한 노드 이름을 기록한다.
+    failure: dict[str, str] = {}
 
-        def wrap_node(name, node):
-            def run(state):
-                stage, starts, finishes = boundaries[name]
-                if starts:
-                    on_progress({"type": "progress", "stage": stage, "status": "running"})
-                try:
-                    result = node(state)
-                except Exception:
-                    on_progress({"type": "progress", "stage": stage, "status": "error"})
-                    raise
-                if finishes:
-                    on_progress({"type": "progress", "stage": stage, "status": "completed"})
-                return result
+    def emit(stage: str, status: str, **extra) -> None:
+        if on_progress is not None:
+            on_progress({"type": "progress", "stage": stage, "status": status, **extra})
 
-            return run
+    def wrap_node(name, node):
+        failures = 0  # 이 요청에서 이 노드가 재시도 대상 오류로 실패한 횟수
 
-        nodes = {
-            name: wrap_node(name, node) if name in boundaries else node
-            for name, node in nodes.items()
-        }
+        def run(state):
+            nonlocal failures
+            stage, starts, finishes = boundaries[name]
+            if failures:
+                # 재시도 중에도 화면에는 진행 중으로 보이고 retry 횟수만 함께 보낸다.
+                emit(stage, "running", retry=failures)
+            elif starts:
+                emit(stage, "running")
+            try:
+                result = node(state)
+            except Exception as exc:
+                limit = _retry_limit(exc) if name in _RETRIED_NODES else 0
+                if limit:
+                    failures += 1
+                if failures and failures < limit:
+                    raise  # LangGraph RetryPolicy가 이 노드를 다시 실행한다.
+                failure["node"] = name
+                emit(stage, "error")
+                raise
+            if finishes:
+                emit(stage, "completed")
+            return result
+
+        return run
+
+    nodes = {
+        name: wrap_node(name, node) if name in boundaries else node
+        for name, node in recommendation_nodes.items()
+    }
     graph = build_graph(RecommendationState, nodes)
     with propagate_attributes(user_id=str(user.id), tags=["recommendation"]):
         with langfuse.start_as_current_observation(
@@ -193,12 +265,25 @@ def recommend(user, payload, on_progress=None):
             as_type="chain",
             input=payload.model_dump(),
         ) as span:
-            result = graph.invoke(
-                {
-                    "user_id": user.id,
-                    **payload.model_dump(),
-                },
-                config=graph_config(),
-            )
+            try:
+                result = graph.invoke(
+                    {
+                        "user_id": user.id,
+                        **payload.model_dump(),
+                    },
+                    config=graph_config(),
+                )
+            except Exception as exc:
+                # 외부 라이브러리 예외를 재요청·알림 속성을 가진 추천 오류로 바꾸고
+                # 최종 실패한 노드와 Langfuse trace ID를 남긴다(6단계 실패 보고에 사용).
+                error = classify(exc)
+                node = failure.get("node")
+                if isinstance(error, RecommendationError):
+                    error.node = node
+                attach_context(error, node=node, trace_id=span.trace_id)
+                span.update(level="ERROR", status_message=f"{type(error).__name__} at {node}")
+                if error is exc:
+                    raise
+                raise error from exc
             span.update(output=result["response"].model_dump(mode="json"))
             return result["response"]
