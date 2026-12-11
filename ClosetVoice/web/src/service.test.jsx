@@ -35,6 +35,51 @@ test('the door may be opened only after the database was read back',async()=>{
  await show('guide-bar');await becomes('문이 열려 있습니다');   // 문을 연 채 다음 옷을 시작했다
  server.state='failed';await show('result');await becomes('문이 열려');server.door='closed';await becomes('다시 등록해 주세요');
 },15000);
+// 등록 화면에서 끝내기를 누르면 이 사이트로 알린다(postMessage)
+const finishFrom=frame=>act(async()=>{window.dispatchEvent(new MessageEvent('message',{data:{type:'fitmate:finish'},origin:window.location.origin,source:frame.contentWindow}));});
+function openPage(){
+ const frame=screen.getByTitle('옷 등록'),doc=document.implementation.createHTMLDocument(''),at=id=>doc.getElementById(id);
+ doc.body.innerHTML=page;Object.defineProperty(frame,'contentDocument',{value:doc});fireEvent.load(frame);
+ const show=async id=>act(async()=>{for(const name of ['home','guide-bar','busy','result'])at(name).hidden=!(name===id||id==='busy'&&name==='guide-bar');});
+ return {frame,show};
+}
+test('finishing waits until the database is read back, and never leaves when saving failed',async()=>{
+ const server={state:'unchecked'},onFinish=vi.fn(),door=()=>screen.getByRole('status').textContent;
+ vi.stubGlobal('fetch',async url=>({ok:true,json:async()=>url==='/hub/door'?{door:'closed'}:{state:server.state}}));
+ render(<Register control={{current:null}} onGuide={()=>{}} onFinish={onFinish}/>);
+ const {frame,show}=openPage();
+ await show('result');await finishFrom(frame);
+ await waitFor(()=>expect(door()).toContain('확인되면 다음 화면으로'));expect(onFinish).not.toHaveBeenCalled();
+ server.state='saved';await waitFor(()=>expect(onFinish).toHaveBeenCalledTimes(1),{timeout:5000});
+
+ cleanup();server.state='failed';onFinish.mockClear();
+ render(<Register control={{current:null}} onGuide={()=>{}} onFinish={onFinish}/>);
+ const again=openPage();await again.show('result');
+ await waitFor(()=>expect(door()).toContain('다시 등록해 주세요'));
+ await finishFrom(again.frame);
+ await waitFor(()=>expect(door()).toContain('넘어가지 않았습니다'));expect(onFinish).not.toHaveBeenCalled();
+ await again.show('guide-bar');await waitFor(()=>expect(door()).not.toContain('넘어가지 않았습니다'));   // 다음 옷 등록을 눌렀다
+},15000);
+test('a finish message from anywhere but the registration page is ignored',async()=>{
+ const onFinish=vi.fn();
+ vi.stubGlobal('fetch',async url=>({ok:true,json:async()=>url==='/hub/door'?{door:'closed'}:{state:'saved'}}));
+ render(<Register control={{current:null}} onGuide={()=>{}} onFinish={onFinish}/>);
+ const {show}=openPage();await show('result');
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('이제 문을 열고'));
+ await act(async()=>{window.dispatchEvent(new MessageEvent('message',{data:{type:'fitmate:finish'},origin:window.location.origin,source:window}));});
+ await act(async()=>{window.dispatchEvent(new MessageEvent('message',{data:{type:'fitmate:finish'},origin:'https://example.com',source:screen.getByTitle('옷 등록').contentWindow}));});
+ expect(onFinish).not.toHaveBeenCalled();
+});
+test('the menu is locked while the garment is analysed and saved, and only then',async()=>{
+ const server={state:'unchecked'},locks=[];
+ vi.stubGlobal('fetch',async url=>({ok:true,json:async()=>url==='/hub/door'?{door:'closed'}:{state:server.state}}));
+ render(<Register control={{current:null}} onGuide={()=>{}} onLock={on=>locks.push(on)}/>);
+ const {show}=openPage();
+ await show('guide-bar');expect(locks.at(-1)).toBe(false);    // 찍는 중에는 나가도 서버가 아무것도 저장하지 않는다
+ await show('busy');await waitFor(()=>expect(locks.at(-1)).toBe(true));
+ await show('result');expect(locks.at(-1)).toBe(true);        // 저장 확인 중
+ server.state='saved';await waitFor(()=>expect(locks.at(-1)).toBe(false),{timeout:5000});
+},10000);
 test('a registration server that is off never says the door may be opened',async()=>{
  vi.stubGlobal('fetch',async()=>{throw new Error('off');});
  render(<Register control={{current:null}} onGuide={()=>{}}/>);

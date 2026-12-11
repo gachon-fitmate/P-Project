@@ -76,7 +76,9 @@ export function App(){
  },[reload]);
  useEffect(()=>()=>requestRef.current?.abort(),[]);
  const [strangers,setStrangers]=useState([]),[lit,setLit]=useState(false),[target,setTarget]=useState(null),[asked,setAsked]=useState(null),[open,setOpen]=useState(null),[note,setNote]=useState(''),register=useRef(null);
- function navigate(key){if(key==='register'){openRegister(null);return;}if(view==='register'&&key!=='register')setReload(n=>n+1);setView(key);setPage(0);} // 등록하고 나오면 새 옷이 보이게 다시 불러온다
+ const lockRef=useRef(false),[locked,setLocked]=useState(false); // 등록을 분석·저장 확인하는 중이라 다른 메뉴로 못 감
+ const lockTo=on=>{lockRef.current=on;setLocked(on);};
+ function navigate(key){if(view==='register'&&key!=='register'&&lockRef.current)return;if(key==='register'){openRegister(null);return;}if(view==='register'&&key!=='register')setReload(n=>n+1);setView(key);setPage(0);} // 등록하고 나오면 새 옷이 보이게 다시 불러온다
  /** garment: 보관함의 어느 옷을 등록하는지(U1). 메뉴로 열면 null: 새로 산 옷 */
  function openRegister(garment){if(garment?.startsWith('D'))tellStep(`사용자: ${garment} 은 새 옷. 등록 화면으로 갑니다. DB 저장이 확인되면 목록에서 빠집니다.`);startRegistering(garment);setTarget(garment);setView('register');}
  // 미등록 옷은 팝업을 띄우지 않고 메뉴의 숫자로만 알린다
@@ -173,6 +175,7 @@ export function App(){
   }catch{setPlaces({error:'위치를 확인하지 못했습니다'});return '옷 위치를 확인하지 못했어요. 잠시 뒤에 어디 있는지 다시 물어봐 주세요.';}
  }
  async function obey(order,say){ // 음성 명령 → 화면 조작, 돌려준 문장을 읽어 준다
+  if(view==='register'&&lockRef.current&&!['register','start','next'].includes(order.type))return '옷을 등록하는 중이에요. 저장이 끝나면 말씀해 주세요.';
   if(order.type==='find')return find(order.clothes);
   if(order.type==='view'&&order.view){
    navigate(order.view);
@@ -269,12 +272,12 @@ export function App(){
  const standby=useStandby({phase:voice.phase,busy:busy||view==='register'});
  return <div className="app-shell">
   <aside className="sidebar"><a className="brand" href="#" onClick={event=>{event.preventDefault();navigate('top');}}>F<span>Fitmate<small>나의 일상, 나의 옷장</small></span></a>
-   <div className="nav-label">내 옷장</div><nav aria-label="주 메뉴">{Object.entries(labels).map(([key,label])=><React.Fragment key={key}>{key==='register'&&<div className="nav-label">옷장 관리</div>}<button aria-current={view===key?'page':undefined} onClick={()=>navigate(key)}><span>{label}</span>{key==='inbox'&&strangers?.length>0&&<small className="unread">{strangers.length}</small>}{categories.includes(key)&&<small>{clothes.filter(item=>item.category===key).length}</small>}{key==='recommend'&&busy&&<small>진행 중</small>}</button></React.Fragment>)}</nav>
-   <div className="sidebar-note">가지고 있는 옷으로<br/>오늘의 새로운 조합을.</div>
+   <div className="nav-label">내 옷장</div><nav aria-label="주 메뉴">{Object.entries(labels).map(([key,label])=><React.Fragment key={key}>{key==='register'&&<div className="nav-label">옷장 관리</div>}<button aria-current={view===key?'page':undefined} disabled={locked&&key!==view} onClick={()=>navigate(key)}><span>{label}</span>{key==='inbox'&&strangers?.length>0&&<small className="unread">{strangers.length}</small>}{categories.includes(key)&&<small>{clothes.filter(item=>item.category===key).length}</small>}{key==='recommend'&&busy&&<small>진행 중</small>}</button></React.Fragment>)}</nav>
+   <div className="sidebar-note">{locked?<>옷을 등록하는 중입니다.<br/>저장이 끝나면 다른 메뉴로 갈 수 있어요.</>:<>가지고 있는 옷으로<br/>오늘의 새로운 조합을.</>}</div>
   </aside>
   <main><div className="topline">MY PERSONAL WARDROBE <span>나만의 스타일 기록</span></div>
    {view==='inbox'&&<section><header className="page-heading"><div><div className="eyebrow">INBOX</div><h1>확인할 옷</h1><p>문 카메라가 알아보지 못한 옷이 여기에 쌓입니다. 원할 때 답해 주세요. 옷이 나가면 목록에서 빠집니다.</p></div></header>{demo.length>0&&<DemoDoor steps={steps} busy={moving} onIn={demoIn}/>}{note&&<p role="status">{note}</p>}<Inbox busy={moving} onOut={demoOut} strangers={strangers} clothes={clothes} titleOf={titleOf} open={open} onOpen={garment=>openKnown(strangers.find(item=>item.garment===garment))} onKnown={settle} onRegister={openRegister}/></section>}
-   {view==='register'&&<Register key={target||'new'} target={target} onGuide={voice.tell} control={register}/>}
+   {view==='register'&&<Register key={target||'new'} target={target} onGuide={voice.tell} control={register} onLock={lockTo} onFinish={()=>{lockTo(false);navigate(target?'inbox':'recommend');}}/>}
    {view==='closet'&&<section><header className="page-heading"><div><div className="eyebrow">CLOSET</div><h1>옷장 칸</h1><p>옷이 드나들면 10초 안에 바뀝니다.</p></div></header>{loadError&&<p role="alert">{loadError}</p>}<ClosetMap clothes={clothes} strangers={strangers} titleOf={titleOf} onCheck={()=>navigate('inbox')}/></section>}
    <section hidden={!categories.includes(view)}>
     <header className="page-heading"><div><div className="eyebrow">COLLECTION</div><h1>{labels[view]}</h1><p>함께 입고 싶은 옷을 선택하고 코디를 추천받아 보세요.</p></div><button onClick={()=>setReload(n=>n+1)} disabled={loading}>새로고침</button></header>

@@ -71,3 +71,13 @@ test('앱은 한동안 안 쓰면 쉬는 화면이 되지만, 등록·추천 중
   await wait(APP_IDLE + 2000);
   expect(screen.getByText('rest')).toBeTruthy();
 });
+test('터치로 깨우면 사이트 전체를 전체 화면으로 한다(메뉴가 보인 채 주소창만 숨긴다)', () => {
+  const full = vi.fn(async () => {});
+  document.documentElement.requestFullscreen = full;
+  render(<Screen/>);
+  fireEvent.click(screen.getByRole('button', {name: '화면 켜기'}));
+  expect(full).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', {name: '옷장 열기'}));
+  expect(full).toHaveBeenCalledTimes(2);   // 거울에서 들어갈 때도. 이미 전체 화면이면 브라우저가 그대로 둔다
+  delete document.documentElement.requestFullscreen;
+});

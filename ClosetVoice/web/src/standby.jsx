@@ -60,10 +60,17 @@ function Mirror({onOpen}){
  </section>;
 }
 
+/** 사이트 전체를 전체 화면으로 해 주소창을 숨기고, 화면이 꺼지지 않게 한다. 둘 다 사용자가 누른 직후에만 허용된다.
+ *  등록 화면은 이 사이트 안에서는 따로 전체 화면을 하지 않는다(메뉴가 가려지지 않게) */
+export function fill(){
+ if(!document.fullscreenElement)document.documentElement.requestFullscreen?.().catch(()=>{});
+ navigator.wakeLock?.request('screen').catch(()=>{});
+}
+
 export function Standby({mode,onWake,onOpen}){
  if(mode==='app')return null;
- if(mode==='mirror')return <Mirror onOpen={onOpen}/>;
- return <button className="standby rest" aria-label="화면 켜기" onClick={onWake}>
+ if(mode==='mirror')return <Mirror onOpen={()=>{fill();onOpen();}}/>;
+ return <button className="standby rest" aria-label="화면 켜기" onClick={()=>{fill();onWake();}}>
   <span className="standby-hint">화면을 누르거나 "헤이 핏메이트"라고 불러 주세요</span>
  </button>;
 }

@@ -60,3 +60,24 @@ test('stream parser handles split Korean bytes and premature EOF',async()=>{
  expect(await readOutfitResponse({headers:new Headers({'Content-Type':'application/x-ndjson'}),body:stream},()=>{})).toEqual({message:'코디 완료'});
  await expect(readOutfitResponse({headers:new Headers({'Content-Type':'application/x-ndjson'}),body:new ReadableStream({start(c){c.close();}})},()=>{})).rejects.toThrow('연결이 끊어졌습니다');
 });
+test('registering: the menu is locked while saving, and finishing goes to recommendations',async()=>{
+ const server={state:'unchecked'};
+ vi.stubGlobal('fetch',vi.fn(async url=>({ok:true,json:async()=>url==='/api/clothes'?{clothes}:url==='/hub/unregistered'?{clothes:[]}:url==='/hub/door'?{door:'closed'}:url==='/hub/registration'?{state:server.state}:{}})));
+ const user=userEvent.setup();render(<App/>);
+ await screen.findByRole('button',{name:'흰 셔츠 선택'});
+ await user.click(screen.getByRole('button',{name:'옷 등록'}));
+ const frame=screen.getByTitle('옷 등록'),doc=document.implementation.createHTMLDocument('');
+ doc.body.innerHTML=`<main id="home"><button id="start"></button></main><header id="guide-bar"><p id="message"></p></header><section id="busy"><p id="busy-text">속성을 추출하는 중입니다</p></section><section id="result" hidden></section>`;
+ Object.defineProperty(frame,'contentDocument',{value:doc});frame.dispatchEvent(new Event('load'));
+ doc.getElementById('home').hidden=true;   // 분석 중
+ await waitFor(()=>expect(screen.getByRole('button',{name:/추천 받기/}).disabled).toBe(true));
+ expect(screen.getByText(/저장이 끝나면 다른 메뉴로/)).toBeTruthy();
+ doc.getElementById('guide-bar').hidden=true;doc.getElementById('result').hidden=false;   // 결과 화면, 저장 확인 중
+ window.dispatchEvent(new MessageEvent('message',{data:{type:'fitmate:finish'},origin:window.location.origin,source:frame.contentWindow}));
+ await new Promise(resolve=>setTimeout(resolve,500));
+ expect(screen.getByTitle('옷 등록')).toBeTruthy();   // 아직 확인 전이라 그대로
+ server.state='saved';
+ await waitFor(()=>expect(screen.queryByTitle('옷 등록')).toBeNull(),{timeout:5000});
+ expect(screen.getByRole('heading',{name:'오늘은 무엇을 입을까요?'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:/추천 받기/}).disabled).toBe(false);
+},15000);
