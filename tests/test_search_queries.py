@@ -97,9 +97,10 @@ class OutfitSummaryTests(unittest.TestCase):
         self.assertEqual(
             [outfit.summary for outfit in state["outfits"]],
             [
-                "흰색 셔츠 + 검정 슬랙스 · 평균 유사도 85.0%",
+                # 유사도는 순서에만 쓰고 요약 문장에는 넣지 않는다.
+                "흰색 셔츠 + 검정 슬랙스",
                 # 세부 종류와 색이 '기타'면 옷 이름으로 표시한다.
-                "흰색 셔츠 + bottom-02 · 평균 유사도 75.0%",
+                "흰색 셔츠 + bottom-02",
             ],
         )
         with patch("Recommendation.nodes.get_supabase_client"):

@@ -32,7 +32,7 @@ def generate_outfit_plan(
     client: OpenAIClient | None = None,
     model: str | None = None,
     intent: str | None = None,
-    selected_clothing: dict[str, str] | None = None,
+    selected_clothing: list[dict[str, str]] | None = None,
     previous_plans: list[OutfitPlan] | None = None,
     repeated_previous: bool = False,
 ) -> OutfitPlan:
@@ -121,7 +121,7 @@ def generate_outfit_with_images(
                 selected.photo_url = signed["signedURL"]
             except Exception:
                 logging.warning("선택한 옷의 사진 URL 생성 실패: %s", clothing_id)
-    plan = generate_outfit_plan(query, weather, selected_clothing=context)
+    plan = generate_outfit_plan(query, weather, selected_clothing=[context] if context else None)
     matches = search_clothes(
         plan,
         user_id=owner,

@@ -178,7 +178,7 @@ class UIGraphTests(unittest.TestCase):
                 patch("Recommendation.nodes.recommendation_nodes", nodes),
             ):
                 status, data = self.request(
-                    {"query": "출근 코디", "selected_clothing_id": selected}
+                    {"query": "출근 코디", "selected_clothing_ids": [selected] if selected else []}
                 )
             self.assertEqual(status, 200)
             self.assertEqual(data, response.model_dump(mode="json"))
