@@ -3,7 +3,7 @@ import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {act,cleanup,render,screen,waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {App} from './main';
-import {command,wake} from './voice';
+import {afterWake,command,wake} from './voice';
 
 test('wake word accepts misheard spellings and returns the rest',()=>{
  expect(wake('헤이 핏메이트')).toBe('');
@@ -11,6 +11,7 @@ test('wake word accepts misheard spellings and returns the rest',()=>{
  expect(wake('헤이핏메이트야 내일 뭐 입지?')).toBe('내일 뭐 입지?');
  expect(wake('hey fitmate 다음')).toBe('다음');expect(wake('핏메이트, 내일 추워?')).toBe('내일 추워?');expect(wake('저희 핏메이트, 내일 추워.')).toBe('내일 추워.');
  for(const talk of ['오늘 날씨 좋다','핏이 좋은 옷','룸메이트 왔어','헤이 친구'])expect(wake(talk)).toBeNull();
+ expect(afterWake('해피메이트 내일 추워?')).toBe('내일 추워?');expect(afterWake('Hey, Pinmate.')).toBe('');expect(afterWake('내일 추워?')).toBe('내일 추워?');
 });
 test('commands',()=>{
  for(const [text,expected] of [
@@ -28,13 +29,16 @@ test('commands',()=>{
 const ears=vi.hoisted(()=>({on:false}));
 vi.mock('./ears',()=>({canHear:()=>true,openEars:async handlers=>{
  if(ears.denied)throw Object.assign(new Error(),{name:'NotAllowedError'});
- Object.assign(ears,handlers);return {stream:{getAudioTracks:()=>[{clone:()=>(ears.track={stop(){this.stopped=true;}})}]},on(value){ears.on=value;},skip(){},close(){ears.on=false;ears.closed=true;}};
+ Object.assign(ears,handlers);return {stream:{getAudioTracks:()=>[{clone:()=>(ears.track={stop(){this.stopped=true;}})}]},on(value){ears.on=value;},skip(){},mark(){},close(){ears.on=false;ears.closed=true;}};
 }}));
 let spoken;
-const hear=async text=>{await waitFor(()=>expect(ears.on).toBe(true));await act(async()=>{ears.onStart();ears.onEnd({text});});};
+// 기기 안의 인식기: 부르는 말이 든 글이면 부른 것으로 친다. 실제 인식기는 wakeword.test.js
+vi.mock('./wakeword',()=>({openWake:async called=>{ears.called=called;return {feed(){}};}}));
+const hear=async text=>{await waitFor(()=>expect(ears.on).toBe(true));await act(async()=>{ears.onStart();if(wake(text)!==null)ears.called();ears.onEnd(wake(text)===''?null:{text});});};
 /** 받아쓰기만 여기서 답하고 나머지 요청은 시험마다 다르게 */
-const serve=fetch=>vi.stubGlobal('fetch',(url,init)=>url==='/hub/transcribe'?Promise.resolve({ok:true,json:async()=>({text:init.body.text})}):fetch(url,init));
-beforeEach(()=>{localStorage.clear();spoken=[];Object.assign(ears,{on:false,closed:false,denied:false});
+const serve=fetch=>vi.stubGlobal('fetch',(url,init)=>url==='/hub/transcribe'?(written.push(init.body.text),Promise.resolve({ok:true,json:async()=>({text:init.body.text})})):fetch(url,init));
+const written=[]; // 서버로 보내 받아쓴 말
+beforeEach(()=>{localStorage.clear();spoken=[];written.length=0;Object.assign(ears,{on:false,closed:false,denied:false});
  vi.stubGlobal('isSecureContext',true);
  vi.stubGlobal('SpeechSynthesisUtterance',class{constructor(text){this.text=text;}});
  vi.stubGlobal('speechSynthesis',{cancel(){},speak(line){spoken.push(line.text);expect(ears.on).toBe(false);setTimeout(()=>line.onend(),0);}});
@@ -150,7 +154,7 @@ test('realtime: calling opens it, speech before it connects is kept, requests go
  const answers=[{action:'none',say:'내일 아침은 2도예요.'},{action:'find',say:'',clothes:['t']}];
  serve(async url=>url==='/hub/live'?new Promise(resolve=>{open=()=>resolve({ok:true,json:async()=>({sdp:'answer'})});}):{ok:true,json:async()=>url==='/api/assistant'?answers.shift():url==='/api/clothes'?{clothes}:url==='/hub/led'?{ok:true}:{clothes:[]}});
  render(<App/>);await screen.findByText('2벌의 상의');await screen.findByText('"헤이 핏메이트"라고 불러 주세요');
- await hear('오늘 날씨 좋다');expect(peer.count).toBe(0);                      // 부르기 전에는 연결하지 않는다(요금)
+ await hear('오늘 날씨 좋다');expect(peer.count).toBe(0);expect(written).toEqual([]);                      // 부르기 전에는 연결하지 않는다(요금)
  await hear('헤이 핏메이트');await screen.findByText('듣고 있어요');expect(peer.count).toBe(1);
  await hear('내일 추워?');                                                   // 연결되는 동안 한 말
  await waitFor(()=>expect(answers.length).toBe(1));expect(ears.track.enabled).toBe(false);
