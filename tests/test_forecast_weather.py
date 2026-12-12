@@ -85,7 +85,10 @@ class GetWeatherForecastTests(unittest.TestCase):
             return geo if "geocoding" in url else hourly
 
         target = datetime(2026, 12, 12, 19, 0, tzinfo=KST)  # 10:00 UTC
-        with patch("Recommendation.weather._fetch_json", side_effect=fake):
+        with (
+            patch("Recommendation.weather._kakao_key", return_value=None),
+            patch("Recommendation.weather._fetch_json", side_effect=fake),
+        ):
             weather = get_weather("강남구", at=target, country_code="KR")
         self.assertEqual(calls[0]["countryCode"], "KR")
         self.assertEqual(weather.temperature_c, 2.5)
