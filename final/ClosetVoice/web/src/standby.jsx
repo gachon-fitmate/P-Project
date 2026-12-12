@@ -3,7 +3,7 @@ import {fetchDoor} from './service';
 
 // 아무도 안 쓰면 쉬는 화면으로 간다. 등록·추천 중에는 넘어가지 않는다
 export const APP_IDLE=120000,MIRROR_IDLE=60000; // ms
-// 호출어를 들은 때: 호출어 대기(idle)에서 다른 단계로 넘어감. "헤이 핏메이트, 하의 보여줘"처럼 이어 말하면 바로 busy 로 간다.
+// 호출어를 들은 때: 호출어 대기(idle)에서 다른 단계로 넘어감. 기기 안 인식기(wakeword.js)가 부르는 말을 들으면 listening 이 된다.
 // 마이크를 켜는 동안(off → busy)은 아니다
 const woke=(from,to)=>from!==to&&(from==='idle'&&to!=='off'||to==='live');
 

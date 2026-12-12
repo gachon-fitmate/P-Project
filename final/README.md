@@ -193,7 +193,7 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 |---|---|---|
 | `ClosetCam/` | 문 카메라 판정, 파이 프로그램(`pi/`), LED(`esp_led*/`, `pi_led.py`) | `orbbec_doorcam` `5b4fcc3` + AMD 그래픽카드에서 멈추던 것 수정(`live.py`) |
 | `ClosetCam/models/incam/` | 내부 카메라 모델과 8칸 좌표 | `jy_incam` `497d7a6` |
-| `ClosetVoice/` | 사이트, 음성, 추천·비서 API, 앱(`android/`) | 서버·앱·`gate.js`는 `voice_ui` `1038492` + 12-11. 화면(`web/src`)은 `hj_vision_model1`의 태블릿 화면(웹 화면과 같은 방식의 추천, iOS 디자인). `api.py`에 `/api/outfit`(새 옷을 검색 목록에 넣은 뒤 추천 모듈로 추천), `assistant.py`에 코디 번호로 고르기·다른 코디 추가 |
+| `ClosetVoice/` | 사이트, 음성, 추천·비서 API, 앱(`android/`) | 서버·앱·`gate.js`는 `voice_ui` `1038492` + 12-11. 화면(`web/src`)은 `hj_vision_model1`의 태블릿 화면(웹 화면과 같은 방식의 추천, iOS 디자인). 음성(`useVoice.js`, `ears.js`, `voice.js`, `wakeword.js`)은 `orbbec_doorcam` `c3d960b` 그대로라 부르는 말은 기기 안에서 알아듣는다. `api.py`에 `/api/outfit`(새 옷을 검색 목록에 넣은 뒤 추천 모듈로 추천), `assistant.py`에 코디 번호로 고르기·다른 코디 추가 |
 | `DataBase/`, `Recommendation/`, `app_tracing.py` | 팀 DB 연결과 코디 추천 | `main` `3e7a1b7` (추천 모듈 최종본: 기준 옷 2벌, 다시 받기에서 앞 단계 결과 재사용). 태블릿도 같은 방식으로 요청한다 |
 | `vision_model1/` | 옷 등록 | `hj_vision_model1` `098ce5e` (팀 DB 칸 수정, 새 예비 모델, 옷 등록 화면) |
 | `ClosetLight/` | 천장 조명 앱 | `orbbec_doorcam` `5b4fcc3` |
