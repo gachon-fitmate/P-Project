@@ -2,7 +2,8 @@
 
 각 오류 클래스는 재요청·알림 판단에 쓰는 속성을 가진다.
 
-- retry: "never"(다시 시도하지 않음), "once"(한 번만), "transient"(일시적 오류로 재시도)
+- retry: "never"(다시 시도하지 않음), "once"(한 번 더 시도, 최대 2회 실행),
+  "transient"(일시적 오류로 재시도, 최대 3회 실행)
 - alert: 재요청까지 실패했을 때 담당자에게 알릴 대상인지
 - service: 오류가 난 외부 서비스 이름(인스턴스 속성, 없으면 None)
 - node: 최종 실패한 추천 그래프 노드 이름(인스턴스 속성, graph.recommend()가 기록)
@@ -33,6 +34,12 @@ class RecommendationAuthRequired(RecommendationError):
 
 class SelectedClothingNotFound(RecommendationError):
     """사용자 옷장에서 선택한 옷을 찾을 수 없다."""
+
+    alert = False
+
+
+class InvalidSelectedClothing(RecommendationError):
+    """선택한 옷 중 같은 영역(상의·하의·외투)의 옷이 두 벌 이상이다."""
 
     alert = False
 

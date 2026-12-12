@@ -11,8 +11,8 @@ function mockFetch(outfit){
  const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes})}:outfit);
  vi.stubGlobal('fetch',fetch);return fetch;
 }
-// 단아님 화면과 같은 응답: 완성된 코디, 추천 이유, 검색 조건, 날씨. 유사도는 들어 있지만 화면에는 보이지 않아야 한다
-const outfitResponse={recommendation_id:'r1',reason:'출근에 맞는 단정한 코디예요.',plan:{reason:'출근',top:null,bottom:{clothing_type:'슬랙스'},outer:null},search_queries:{bottom:'단정한 검정 바지'},
+// 웹 화면(frontend)과 같은 응답: 완성된 코디, 추천 이유, 검색 조건, 날씨. 유사도는 들어 있지만 화면에는 보이지 않아야 한다
+const outfitResponse={recommendation_id:'r1',reason:'출근에 맞는 단정한 코디예요.',plan:{reason:'출근',top:null,bottom:{clothing_type:'슬랙스'},outer:null},search_queries:{bottom:'단정한 검정 바지'},context_id:'c1',
  weather:{location_name:'서울',target_label:'내일 아침',temperature_c:3.24,feels_like_c:1,conditions:'맑음'},
  outfits:[{id:'o1',summary:'검정 바지 + 흰 셔츠 · 평균 유사도 87.6%',items:[{id:'bottom-1',name:'검정 바지',category:'bottom',similarity:.876},{id:'top-1',name:'흰 셔츠',category:'top',similarity:null}]}]};
 test('sidebar filters categories and carries selected clothing into a full-outfit recommendation',async()=>{
@@ -36,7 +36,7 @@ test('sidebar filters categories and carries selected clothing into a full-outfi
  expect(screen.getByText('직접 고른 옷이라 따로 찾지 않았습니다.')).toBeTruthy();expect(screen.getByText('단정한 검정 바지')).toBeTruthy();
  expect(screen.queryByText(/유사도|87\.6/)).toBeNull();                       // 유사도는 사용자에게 보이지 않는다
  const body=()=>JSON.parse(fetch.mock.calls.filter(([url])=>url==='/api/outfit').at(-1)[1].body);
- expect(body()).toEqual({query:'출근 코디',location:'서울',selected_clothing_id:'top-1',excluded_clothing_ids:[],previous_attempts:[]});
+ expect(body()).toEqual({query:'출근 코디',location:'서울',selected_clothing_ids:['top-1'],excluded_clothing_ids:[],previous_attempts:[]});
  expect(screen.queryByRole('region',{name:'오늘의 코디'})).toBeNull();
  await user.click(within(first).getByRole('button',{name:'이 코디로 할게요'}));
  const outfit=await screen.findByRole('region',{name:'오늘의 코디'});
@@ -50,6 +50,7 @@ test('sidebar filters categories and carries selected clothing into a full-outfi
   await user.click(screen.getByRole('button',{name:`다른 코디 추천받기 (${left}회 남음)`}));
   await screen.findByText(`${5-left}번째 추천 · 1개의 코디를 추천했습니다. 마음에 드는 코디를 골라 주세요.`);
   expect(body().previous_attempts.length).toBe(4-left);
+  expect(body().context_id).toBe('c1');   // 다시 받기는 서버가 보관한 앞 단계 결과를 다시 쓴다
  }
  expect(body().previous_attempts[0]).toEqual({plan:outfitResponse.plan,outfits:[['top-1','bottom-1']]});
  expect(screen.getByText('다시 받기 횟수를 모두 사용했습니다.')).toBeTruthy();
@@ -58,8 +59,31 @@ test('sidebar filters categories and carries selected clothing into a full-outfi
  expect(screen.getAllByRole('button',{name:'검정 바지 빼기 취소'}).length).toBe(2);   // 카드 버튼과 '빼기로 한 옷' 칩
  await user.click(screen.getByRole('button',{name:'이 조건으로 새로 추천받기'}));
  await screen.findByText('1개의 코디를 추천했습니다. 마음에 드는 코디를 골라 주세요.');
- expect(body()).toMatchObject({excluded_clothing_ids:['bottom-1'],previous_attempts:[],selected_clothing_id:'top-1'});
+ expect(body()).toMatchObject({excluded_clothing_ids:['bottom-1'],previous_attempts:[],selected_clothing_ids:['top-1']});
+ expect(body().context_id).toBeUndefined();   // 조건을 바꿔 새로 받을 때는 처음부터
  expect(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'})).toBeTruthy();
+});
+test('up to two clothes of different kinds can be chosen as the base of a recommendation',async()=>{
+ const fetch=mockFetch({ok:true,json:async()=>structuredClone(outfitResponse)});
+ const user=userEvent.setup();render(<App/>);
+ await user.click(await screen.findByRole('button',{name:'흰 셔츠 선택'}));
+ await user.click(screen.getByRole('button',{name:'하의 1'}));
+ await user.click(screen.getByRole('button',{name:'검정 바지 선택'}));
+ const bar=()=>within(screen.getByRole('group',{name:'고른 옷'}));
+ expect(bar().getByText('고른 옷 2/2')).toBeTruthy();
+ await user.click(screen.getByRole('button',{name:'외투 1'}));
+ expect(screen.getByRole('button',{name:'울 코트 선택'}).disabled).toBe(true);   // 세 번째 옷은 고를 수 없다
+ expect(screen.getByText('최대 2벌까지 고를 수 있어요. 고른 옷을 다시 누르면 취소돼요.')).toBeTruthy();
+ await user.click(bar().getByRole('button',{name:'고른 옷에서 검정 바지 빼기'}));
+ expect(bar().getByText('고른 옷 1/2')).toBeTruthy();
+ expect(screen.getByRole('button',{name:'울 코트 선택'}).disabled).toBe(false);
+ await user.click(screen.getByRole('button',{name:'울 코트 선택'}));
+ await user.click(screen.getByRole('button',{name:'이 옷으로 추천 받기'}));
+ await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await screen.findByRole('region',{name:'추천 코디 1'});
+ const sent=JSON.parse(fetch.mock.calls.filter(([url])=>url==='/api/outfit').at(-1)[1].body);
+ expect(sent.selected_clothing_ids).toEqual(['top-1','outer-1']);
 });
 test('a server that answers with something other than JSON gets a plain message',async()=>{
  mockFetch({ok:false,status:404,headers:new Headers({'Content-Type':'text/plain'}),json:async()=>JSON.parse('Not found')});

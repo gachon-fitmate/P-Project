@@ -47,7 +47,8 @@ def recommend(user, request, on_progress=lambda event: None):
         except WeatherLookupError as exc:
             raise RecommendationUnavailable(str(exc)) from exc
 
-    selected = request.selected_clothing_id
+    # 종류별 추천은 기준 옷을 한 벌만 받는다. 여러 벌을 고르면 첫 옷을 쓴다
+    selected = request.selected_clothing_ids[0] if request.selected_clothing_ids else None
     review = step(
         "review",
         lambda: review_request_intent(request.query, selected_clothing=selected is not None),

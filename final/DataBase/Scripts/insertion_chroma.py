@@ -3,7 +3,7 @@
 Each document is DataBase.garment_attributes.search_text(attributes, description),
 the same format the recommendation search embeds, e.g. '셔츠. 흰색. 무지. 긴소매. 보통. …'.
 
-Copy beside clients.py in DataBase/Scripts, then run from the project root:
+Run after analyze_clothes, from the project root:
 python -m DataBase.Scripts.insertion_chroma --dry-run
 python -m DataBase.Scripts.insertion_chroma
 """

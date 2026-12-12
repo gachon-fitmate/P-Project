@@ -10,13 +10,15 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import './ios.css'; // iOS 느낌 테마. 이 줄을 빼면 원래 모양
 
 const labels={top:'상의',bottom:'하의',outer:'외투',recommend:'추천 받기',register:'옷 등록',closet:'옷장 칸',inbox:'확인할 옷'},categories=['top','bottom','outer'];
-// 추천은 단아님 화면(frontend)과 같은 방식: 완성된 코디 몇 벌, 다른 코디 다시 받기, 옷 빼기·넣기, 날씨 카드.
+// 추천은 웹 화면(frontend)과 같은 방식: 완성된 코디 몇 벌, 다른 코디 다시 받기, 옷 빼기·넣기, 날씨 카드.
 // 유사도는 순서를 정하는 데만 쓰고 사용자에게 보이지 않는다
 const stages={review:'코디 요청 확인',weather:'날씨 조회',plan:'코디 생성',combine:'코디 조합'};
-const statusLabels={pending:'대기',running:'진행 중…',retrying:'재시도 중…',completed:'완료',error:'실패',stopped:'중단'};
-const statusIcons={completed:'✓',running:'●',retrying:'↻'};
+const statusLabels={pending:'대기',running:'진행 중…',retrying:'재시도 중…',completed:'완료',reused:'완료 (앞 결과 사용)',error:'실패',stopped:'중단'};
+const statusIcons={completed:'✓',reused:'✓',running:'●',retrying:'↻'};
 const MAX_RETRIES=3; // 같은 조건으로 '다른 코디 추천받기'를 할 수 있는 횟수 (서버의 MAX_RETRIES와 같다)
-const progressStatus=event=>event.status==='running'&&event.retry?'retrying':event.status; // 서버는 재시도를 running 과 retry 횟수로 알린다
+const MAX_SELECTED=2; // 기준으로 고를 수 있는 옷 수 (서버의 MAX_SELECTED와 같다). 종류마다 한 벌
+// 서버는 재시도를 running 과 retry 횟수로, 다시 받기에서 앞 결과를 다시 쓴 단계는 completed 와 reused 로 알린다
+const progressStatus=event=>event.status==='running'&&event.retry?'retrying':event.status==='completed'&&event.reused?'reused':event.status;
 const inOrder=items=>[...items].sort((a,b)=>categories.indexOf(a.category)-categories.indexOf(b.category));
 // storage_location: 칸 번호면 옷장 안, 비어 있으면 옷장 밖
 const placeOf=location=>location?`${location}번 칸`:'옷장 밖';
@@ -39,9 +41,9 @@ function Photo({item}){
 }
 // DB 이름(top-1210-01 같은 코드)은 사용자에게 보이지 않는다. 종류를 모를 때만 색을 덧붙인다
 const extraOf=item=>[item.clothing_type?null:item.color,item.material].filter(Boolean).join(' · ');
-function Card({item,selected,onSelect,busy,number,place,actions=null}){
- return <article className={'card'+(selected?' selected':'')}>
-  {onSelect?<button className="image" disabled={busy} aria-label={`${titleOf(item)} 선택`} aria-pressed={selected} onClick={()=>onSelect(item)}><Photo item={item}/></button>:<div className="image"><Photo item={item}/></div>}
+function Card({item,selected,onSelect,busy,locked=null,number,place,actions=null}){ // locked: 지금 고를 수 없는 이유
+ return <article className={'card'+(selected?' selected':'')+(locked?' locked':'')}>
+  {onSelect?<button className="image" disabled={busy||Boolean(locked)} title={locked||undefined} aria-label={`${titleOf(item)} ${selected?'선택 취소':'선택'}`} aria-pressed={selected} onClick={()=>onSelect(item)}><Photo item={item}/></button>:<div className="image"><Photo item={item}/></div>}
   <div className="info"><span className="eyebrow">{labels[item.category]}</span><h3>{number&&`${number}번 `}{titleOf(item)}</h3>
    {extraOf(item)&&<div className="detail">{extraOf(item)}</div>}
    {selected&&<div className="badge">선택한 옷</div>}
@@ -81,7 +83,8 @@ function VoiceBar({voice}){
 export function App(){
  const [view,setView]=useState('top'),[clothes,setClothes]=useState([]),[page,setPage]=useState(0);
  const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[reload,setReload]=useState(0);
- const [selected,setSelected]=useState(null),[location,setLocation]=useState('서울'),[query,setQuery]=useState('');
+ // selected: 기준으로 고른 옷(최대 2벌, 종류마다 한 벌). contextId: 서버가 보관한 앞 단계 결과의 열쇠, 다른 코디 받기에만 보낸다
+ const [selected,setSelected]=useState([]),[contextId,setContextId]=useState(null),[location,setLocation]=useState('서울'),[query,setQuery]=useState('');
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[progress,setProgress]=useState(null),[result,setResult]=useState(null);
  const [chosen,setChosen]=useState(null),[places,setPlaces]=useState(null); // 고른 코디의 번호(0부터), 그 옷들의 칸 번호(고른 뒤 새로 조회)
  // attempts: 같은 조건으로 받아 본 추천들 {plan, outfits:[[옷 id…]…]}. 다시 받을 때 서버에 함께 보낸다
@@ -145,11 +148,20 @@ export function App(){
  /** 옷장 칸 화면의 내용을 새로 받는다. 문 카메라가 기록한 입출고가 여기로 들어온다 */
  async function refreshCloset(){const [data,unknown]=await Promise.all([fetchClothes(),fetchStrangers()]);setClothes(data);setStrangers(unknown);return {data,unknown};}
  useEffect(()=>{if(view!=='closet')return;const look=()=>refreshCloset().then(()=>setLoadError(''),error=>setLoadError(error.message));look();const timer=setInterval(look,10000);return ()=>clearInterval(timer);},[view]);
- function select(item){if(busy)return;setSelected(current=>current?.id===item?.id?null:item);setExcluded(list=>list.filter(entry=>entry.id!==item?.id));setResult(null);setProgress(null);setMessage('');setAttempts([]);}
- const conditions=text=>({query:text.trim(),location:location.trim(),selected_clothing_id:selected?.id||null,excluded_clothing_ids:excluded.map(entry=>entry.id)});
+ const isSelected=item=>selected.some(entry=>entry.id===item.id);
+ // 고를 수 없는 이유. 이미 고른 옷은 다시 눌러 취소할 수 있어 막지 않는다
+ const lockReason=item=>isSelected(item)?null:selected.some(entry=>entry.category===item.category)?`${labels[item.category]}는 이미 한 벌을 골랐어요. 고른 옷을 다시 누르면 취소돼요.`:selected.length>=MAX_SELECTED?`최대 ${MAX_SELECTED}벌까지 고를 수 있어요. 고른 옷을 다시 누르면 취소돼요.`:null;
+ /** 옷을 누르면 고르고, 고른 옷을 다시 누르면 취소한다. null: 모두 해제 */
+ function select(item){
+  if(busy||(item&&lockReason(item)))return;
+  setSelected(item===null?[]:isSelected(item)?selected.filter(entry=>entry.id!==item.id):[...selected,item]);
+  if(item)setExcluded(list=>list.filter(entry=>entry.id!==item.id));
+  setResult(null);setProgress(null);setMessage('');setAttempts([]);
+ }
+ const conditions=text=>({query:text.trim(),location:location.trim(),selected_clothing_ids:selected.map(entry=>entry.id),excluded_clothing_ids:excluded.map(entry=>entry.id)});
  function submit(event){event.preventDefault();if(busy)return;request(conditions(query));}
- function toggleExclude(item){if(busy)return;setExcluded(list=>list.some(entry=>entry.id===item.id)?list.filter(entry=>entry.id!==item.id):[...list,{id:item.id,title:titleOf(item)}]);if(selected?.id===item.id)setSelected(null);}
- function pin(item){if(busy)return;setSelected(item);setExcluded(list=>list.filter(entry=>entry.id!==item.id));}
+ function toggleExclude(item){if(busy)return;setExcluded(list=>list.some(entry=>entry.id===item.id)?list.filter(entry=>entry.id!==item.id):[...list,{id:item.id,title:titleOf(item)}]);setSelected(list=>list.filter(entry=>entry.id!==item.id));}
+ function pin(item){if(busy||isSelected(item)||lockReason(item))return;setSelected(list=>[...list,item]);setExcluded(list=>list.filter(entry=>entry.id!==item.id));}
  /** 추천 결과를 돌려준다. 실패하면 {error}. previous: 같은 조건으로 앞서 받은 추천(다른 코디 추천받기) */
  async function request(conds,previous=[]){
   if(requestRef.current)return {error:'지금 코디를 찾고 있어요. 조금만 기다려 주세요.'};
@@ -162,7 +174,7 @@ export function App(){
    // 추천 응답의 옷에는 칸 번호 등이 빠져 있을 수 있어 옷장 목록으로 채운다
    const full=item=>({...clothes.find(known=>known.id===item.id),...item});
    data.outfits=(data.outfits||[]).map(outfit=>({...outfit,items:inOrder(outfit.items.map(full))}));
-   setResult(data);setLastRequest(conds);
+   setResult(data);setLastRequest(conds);setContextId(data.context_id||null);
    setAttempts(data.plan?[...previous,{plan:data.plan,outfits:data.outfits.map(outfit=>outfit.items.map(item=>item.id))}]:[]);
    const order=previous.length?`${previous.length+1}번째 추천 · `:'';
    setMessage(data.outfits.length?`${order}${data.outfits.length}개의 코디를 추천했습니다. 마음에 드는 코디를 골라 주세요.`:previous.length?'이전과 다른 코디를 찾지 못했습니다. 요청이나 선택한 옷을 바꿔 주세요.':'조건에 맞는 코디를 만들 옷이 부족합니다. 요청이나 선택한 옷을 바꿔 주세요.');
@@ -173,10 +185,11 @@ export function App(){
  const visible=clothes.filter(item=>item.category===view),pages=Math.ceil(visible.length/8);
  const outfits=result?.outfits||[];
  // 요청·지역·선택한 옷·뺀 옷이 마지막 추천과 같을 때만 '다른 코디 추천받기'를 할 수 있다
- const sameConditions=Boolean(lastRequest)&&lastRequest.query===query.trim()&&lastRequest.location===location.trim()&&lastRequest.selected_clothing_id===(selected?.id||null)&&lastRequest.excluded_clothing_ids.join()===excluded.map(entry=>entry.id).join();
+ const sameConditions=Boolean(lastRequest)&&lastRequest.query===query.trim()&&lastRequest.location===location.trim()&&[...lastRequest.selected_clothing_ids].sort().join()===selected.map(entry=>entry.id).sort().join()&&lastRequest.excluded_clothing_ids.join()===excluded.map(entry=>entry.id).join();
  const remaining=MAX_RETRIES-Math.max(0,attempts.length-1),exhausted=attempts.length>0&&remaining<=0;
- const pinned=clothes.find(item=>item.id===lastRequest?.selected_clothing_id)?.category; // 직접 고른 옷의 종류는 검색하지 않았다
- function retry(){if(busy||!sameConditions||remaining<=0)return;request(lastRequest,attempts);}
+ const pinned=(lastRequest?.selected_clothing_ids||[]).map(id=>clothes.find(item=>item.id===id)?.category); // 직접 고른 옷의 종류는 검색하지 않았다
+ const again=()=>request({...lastRequest,context_id:contextId},attempts); // 같은 조건으로 다른 코디. 앞 단계 결과는 서버에 보관된 것을 다시 쓴다
+ function retry(){if(busy||!sameConditions||remaining<=0)return;again();}
  function restart(){if(busy||!query.trim()||!location.trim())return;request(conditions(query));} // 다시 받기를 다 쓴 뒤: 바꾼 조건으로 처음부터
  // 손을 대지 않고 고르므로 코디가 나오면 첫 코디로, 고르면 오늘의 코디로 화면을 옮긴다
  useEffect(()=>{if(outfits.length)document.getElementById(chosen===null?'outfit-1':'pick-done')?.scrollIntoView?.({behavior:'smooth',block:'center'});},[result,chosen]);
@@ -260,7 +273,7 @@ export function App(){
    if(requestRef.current)return '지금 코디를 찾고 있어요. 조금만 기다려 주세요.';
    if(remaining<=0)return '다른 코디는 더 받을 수 없어요. 마음에 안 드는 옷을 화면에서 빼고 새로 추천받아 주세요.';
    navigate('recommend');say('다른 코디를 찾아볼게요.');
-   const data=await request(lastRequest,attempts);
+   const data=await again();
    if(data.error)return data.error;
    return data.outfits.length?listOutfits(data):'이전과 다른 코디를 찾지 못했어요. 다르게 말씀해 주세요.';
   }
@@ -302,9 +315,9 @@ export function App(){
   return done;
  }
  function itemActions(item){ // 다시 받기를 다 쓰면 코디의 옷마다 빼기·넣기를 고를 수 있다
-  const out=excluded.some(entry=>entry.id===item.id),isPinned=selected?.id===item.id,title=titleOf(item);
+  const out=excluded.some(entry=>entry.id===item.id),isPinned=isSelected(item),locked=lockReason(item),title=titleOf(item);
   return <div className="card-actions"><button type="button" disabled={busy} aria-pressed={out} aria-label={`${title} ${out?'빼기 취소':'빼기'}`} onClick={()=>toggleExclude(item)}>{out?'빼기 취소':'이 옷 빼기'}</button>
-   <button type="button" disabled={busy||isPinned} aria-label={`${title} 넣기`} onClick={()=>pin(item)}>{isPinned?'기준 옷':'이 옷 넣기'}</button></div>;
+   <button type="button" disabled={busy||isPinned||Boolean(locked)} title={locked||undefined} aria-label={`${title} 넣기`} onClick={()=>pin(item)}>{isPinned?'기준 옷':'이 옷 넣기'}</button></div>;
  }
  const voice=useVoice(assist);
  const standby=useStandby({phase:voice.phase,busy:busy||view==='register'});
@@ -319,17 +332,18 @@ export function App(){
    {view==='closet'&&<section><header className="page-heading"><div><div className="eyebrow">CLOSET</div><h1>옷장 칸</h1><p>옷이 드나들면 10초 안에 바뀝니다.</p></div></header>{loadError&&<p role="alert">{loadError}</p>}<ClosetMap clothes={clothes} strangers={strangers} titleOf={titleOf} onCheck={()=>navigate('inbox')}/></section>}
    <section hidden={!categories.includes(view)}>
     <header className="page-heading"><div><div className="eyebrow">COLLECTION</div><h1>{labels[view]}</h1><p>함께 입고 싶은 옷을 선택하고 코디를 추천받아 보세요.</p></div><button onClick={()=>setReload(n=>n+1)} disabled={loading}>새로고침</button></header>
-    {selected&&<div className="selection"><span>선택한 {labels[selected.category]} · <strong>{titleOf(selected)}</strong></span><button className="primary" onClick={()=>navigate('recommend')}>이 옷으로 추천 받기</button><button disabled={busy} onClick={()=>select(null)}>선택 해제</button></div>}
+    {selected.length>0&&<div className="selection" role="group" aria-label="고른 옷"><span>고른 옷 {selected.length}/{MAX_SELECTED}</span>{selected.map(entry=><button type="button" key={entry.id} className="chip" disabled={busy} aria-label={`고른 옷에서 ${titleOf(entry)} 빼기`} onClick={()=>select(entry)}>{labels[entry.category]} · {titleOf(entry)} ✕</button>)}<button className="primary" onClick={()=>navigate('recommend')}>이 옷으로 추천 받기</button><button disabled={busy} onClick={()=>select(null)}>선택 해제</button></div>}
+    {(()=>{const reason=visible.map(lockReason).find(Boolean);return reason&&<p className="hint lock-hint" role="note">{reason}</p>;})()}
     <div role="status">{loading?'옷장을 불러오는 중…':loadError||`${visible.length}벌의 ${labels[view]}`}</div>
     {loadError&&<button onClick={()=>setReload(n=>n+1)}>다시 시도</button>}
-    <div className="wardrobe-grid" aria-busy={loading}>{!loading&&!loadError&&visible.slice(page*8,page*8+8).map(item=><Card key={item.id} item={item} selected={selected?.id===item.id} onSelect={select} busy={busy}/>)}</div>
+    <div className="wardrobe-grid" aria-busy={loading}>{!loading&&!loadError&&visible.slice(page*8,page*8+8).map(item=><Card key={item.id} item={item} selected={isSelected(item)} locked={lockReason(item)} onSelect={select} busy={busy}/>)}</div>
     {!loading&&!loadError&&!visible.length&&<div className="empty">등록된 {labels[view]}가 없습니다.</div>}
     {pages>1&&<div className="pagination"><button disabled={page===0} onClick={()=>setPage(n=>n-1)}>이전</button><span>{page+1} / {pages}</span><button disabled={page>=pages-1} onClick={()=>setPage(n=>n+1)}>다음</button></div>}
    </section>
    <section hidden={view!=='recommend'}>
     <header className="page-heading"><div><div className="eyebrow">YOUR DAILY STYLING</div><h1>오늘은 무엇을 입을까요?</h1><p>날씨와 일정에 맞춰, 내 옷장에서 찾는 오늘의 코디.</p></div></header>
     <div className="prompt-panel"><h2>어떤 코디를 찾고 있나요?</h2>
-     <div className="selection">{selected?<><span>선택한 {labels[selected.category]} · <strong>{titleOf(selected)}</strong></span><button disabled={busy} onClick={()=>select(null)}>선택 해제</button></>:<span>왼쪽 옷장에서 옷을 선택하거나, 바로 추천을 요청하세요.</span>}</div>
+     <div className="selection" role="group" aria-label="기준 옷">{selected.length?<><span>고른 옷 {selected.length}/{MAX_SELECTED}</span>{selected.map(entry=><button type="button" key={entry.id} className="chip" disabled={busy} aria-label={`고른 옷에서 ${titleOf(entry)} 빼기`} onClick={()=>select(entry)}>{labels[entry.category]} · {titleOf(entry)} ✕</button>)}<button disabled={busy} onClick={()=>select(null)}>선택 해제</button></>:<span>왼쪽 옷장에서 옷을 두 벌까지 고르거나, 바로 추천을 요청하세요.</span>}</div>
      <form onSubmit={submit}><label htmlFor="location">지역</label><input id="location" required maxLength={200} value={location} disabled={busy} onChange={e=>setLocation(e.target.value)} placeholder="국내 지역만 가능해요. 예: 서울, 강남구, 제주" aria-describedby="location-hint"/><small id="location-hint" className="hint">국내 지역의 날씨를 조회해요. 요청에 '내일 저녁', '3일 뒤'처럼 날짜를 쓰면 그 시점의 예보(최대 14일)를 사용해요.</small><label htmlFor="query">코디 요청</label><textarea id="query" ref={queryRef} required maxLength={2000} value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} placeholder="예: 내일 출근할 때 입을 단정하고 편한 코디를 추천해 줘"/><button className="primary" disabled={busy||!query.trim()||!location.trim()}>{busy?(attempts.length>0?'다른 코디를 찾는 중이에요…':'코디를 만들고 있어요…'):'코디 제안 받기'}</button></form>
      {excluded.length>0&&<div className="excluded" role="group" aria-label="빼기로 한 옷"><span>빼기로 한 옷</span>{excluded.map(entry=><button type="button" key={entry.id} className="chip" disabled={busy} aria-label={`${entry.title} 빼기 취소`} onClick={()=>toggleExclude(entry)}>{entry.title} ✕</button>)}<button type="button" className="chip" disabled={busy} onClick={()=>setExcluded([])}>모두 취소</button></div>}
     </div>
@@ -337,14 +351,14 @@ export function App(){
     {progress&&<ol className="progress" aria-label="코디 추천 진행 상황">{Object.entries(stages).map(([key,label])=><li key={key} data-status={progress[key]||'pending'}><span>{statusIcons[progress[key]]||'○'} {label}</span><small>{statusLabels[progress[key]||'pending']}</small></li>)}</ol>}
     <div aria-busy={busy}>{result&&<>
      {result.weather&&<Weather weather={result.weather}/>}
-     {result.reason&&outfits.length>0&&<section className="criteria"><h2>추천 이유</h2><p>{result.reason}</p>{result.search_queries&&<details><summary>AI가 옷장에서 찾은 조건</summary><dl>{categories.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{pinned===key?'직접 고른 옷이라 따로 찾지 않았습니다.':result.search_queries[key]||'이번 코디에서는 검색하지 않았습니다.'}</dd></div>)}</dl></details>}</section>}
-     {outfits.map((outfit,index)=><section className="outfit" id={`outfit-${index+1}`} key={outfit.id||index} aria-label={`추천 코디 ${index+1}`}><h2>추천 코디 {index+1}</h2><p>{outfitTitle(outfit)}</p><div className="match-grid">{outfit.items.map(item=><Card key={item.id} item={item} selected={lastRequest?.selected_clothing_id===item.id} actions={exhausted&&itemActions(item)}/>)}</div><button className="primary" disabled={busy} aria-pressed={chosen===index} onClick={()=>choose(index)}>{chosen===index?'고른 코디':'이 코디로 할게요'}</button></section>)}
+     {result.reason&&outfits.length>0&&<section className="criteria"><h2>추천 이유</h2><p>{result.reason}</p>{result.search_queries&&<details><summary>AI가 옷장에서 찾은 조건</summary><dl>{categories.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{pinned.includes(key)?'직접 고른 옷이라 따로 찾지 않았습니다.':result.search_queries[key]||'이번 코디에서는 검색하지 않았습니다.'}</dd></div>)}</dl></details>}</section>}
+     {outfits.map((outfit,index)=><section className="outfit" id={`outfit-${index+1}`} key={outfit.id||index} aria-label={`추천 코디 ${index+1}`}><h2>추천 코디 {index+1}</h2><p>{outfitTitle(outfit)}</p><div className="match-grid">{outfit.items.map(item=><Card key={item.id} item={item} selected={(lastRequest?.selected_clothing_ids||[]).includes(item.id)} actions={exhausted&&itemActions(item)}/>)}</div><button className="primary" disabled={busy} aria-pressed={chosen===index} onClick={()=>choose(index)}>{chosen===index?'고른 코디':'이 코디로 할게요'}</button></section>)}
      {chosen!==null&&outfits[chosen]&&<section className="outfit" id="pick-done" aria-label="오늘의 코디"><h2>오늘의 코디</h2>{lit&&<p>옷이 있는 칸에 불을 켰습니다.</p>}<div className="match-grid">{outfits[chosen].items.map(item=><Card key={item.id} item={item} place={places?places.error||placeOf(places[item.id]):'위치 확인 중…'}/>)}</div>{RATING&&<Rating key={result.recommendation_id||message} outfit={result.recommendation_id}/>}</section>}
     </>}</div>
     {attempts.length>0&&<div className="retry"><button className="primary" disabled={busy||!sameConditions||remaining<=0} aria-busy={busy||undefined} onClick={retry}>{busy?'다른 코디를 찾고 있어요…':`다른 코디 추천받기 (${remaining}회 남음)`}</button>
      <small>{busy?'추천이 끝날 때까지 다시 받을 수 없습니다.':remaining<=0?'다시 받기 횟수를 모두 사용했습니다.':!sameConditions?'요청이 바뀌었습니다. \'코디 제안 받기\'로 새로 추천받아 주세요.':'같은 요청으로, 앞서 받은 코디와 완전히 같지 않은 코디를 추천합니다.'}</small></div>}
     {exhausted&&<section className="refine" aria-label="조건 바꿔 새로 추천받기"><h2>마음에 드는 코디가 없나요?</h2><p>코디의 옷마다 '이 옷 빼기'나 '이 옷 넣기'를 고른 뒤 새로 추천받아 보세요. 요청 문장을 바꿔도 좋아요.</p>
-     <p>{selected?<>기준 옷: <strong>{titleOf(selected)}</strong></>:'기준 옷 없음'} · 뺀 옷 {excluded.length}벌</p>
+     <p>{selected.length?<>기준 옷: <strong>{selected.map(titleOf).join(', ')}</strong></>:'기준 옷 없음'} · 뺀 옷 {excluded.length}벌</p>
      <button className="primary" disabled={busy||!query.trim()||!location.trim()} onClick={restart}>이 조건으로 새로 추천받기</button></section>}
    </section>
   </main>
