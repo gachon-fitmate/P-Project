@@ -1,7 +1,8 @@
-"""Analyze Supabase clothing images. Copy beside clients.py in DataBase/Scripts.
+"""Analyze Supabase clothing images and save attributes and descriptions.
 
-python DataBase/Scripts/analyze_clothes.py --dry-run
-python DataBase/Scripts/analyze_clothes.py --limit 1
+The answer format follows DataBase/garment_attributes.py. Run from the project root:
+python -m DataBase.Scripts.analyze_clothes --dry-run
+python -m DataBase.Scripts.analyze_clothes --limit 1
 """
 
 import argparse

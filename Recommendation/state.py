@@ -29,14 +29,14 @@ class RecommendationState(TypedDict, total=False):
     user_id: Required[UUID]
     query: Required[str]
     location: str | None
-    selected_clothing_id: UUID | None
+    selected_clothing_ids: list[UUID]  # 기준으로 고른 옷 (최대 2벌, 영역마다 한 벌)
     previous_attempts: list[dict]  # 같은 조건으로 이미 받아 본 추천 (PreviousAttempt 형식)
     excluded_clothing_ids: list[UUID]  # 후보 검색에서 뺄 옷
     is_outfit_request: bool
     day_offset: int | None  # 요청이 말하는 날 (오늘=0). review_intent가 채운다.
     time_of_day: str | None  # 아침·낮·저녁·밤
 
-    selected_clothing: SelectedClothing
+    selected_clothing: list[SelectedClothing]
     weather: WeatherInfo
     intent: str
     outfit_plan: OutfitPlan

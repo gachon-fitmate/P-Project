@@ -18,6 +18,7 @@ from Recommendation.alerts import install_email_alerts
 from Recommendation.errors import (
     InvalidRecommendationDate,
     InvalidRecommendationLocation,
+    InvalidSelectedClothing,
     RecommendationError,
     SelectedClothingNotFound,
 )
@@ -182,7 +183,11 @@ class WardrobeHandler(BaseHTTPRequestHandler):
         except SelectedClothingNotFound as exc:
             status, result = 404, {"error": str(exc)}
             report_failure(exc, status=status, endpoint=_OUTFIT)
-        except (InvalidRecommendationLocation, InvalidRecommendationDate) as exc:
+        except (
+            InvalidRecommendationLocation,
+            InvalidRecommendationDate,
+            InvalidSelectedClothing,
+        ) as exc:
             status, result = 400, {"error": str(exc)}
             report_failure(exc, status=status, endpoint=_OUTFIT)
         except (RecommendationError, ConfigurationError) as exc:
