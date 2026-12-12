@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>옷 등록 처리 흐름</title>
+<link rel="stylesheet" href="style.css">
+<svg width="0" height="0" style="position:absolute"><defs>
+ <symbol id="tee" viewBox="0 0 40 36"><path d="M13 2 L4 7 L0 16 L8 19 L9 13 L9 35 L31 35 L31 13 L32 19 L40 16 L36 7 L27 2 Q20 8 13 2 Z" fill="currentColor"/></symbol>
+</defs></svg>
+<body>
+<div class="bar">태블릿에서 ‘옷 등록’ 버튼을 누른다</div>
+<div class="arrow">↓</div>
+<div class="group">
+ <div class="pill">앞 → 뒤 방향마다 반복</div>
+ <div class="card"><div class="text"><h3><span class="num">1</span>옷 보여주기</h3><p>화면의 안내선 안에<br>옷의 한쪽 면을 펼쳐 든다</p></div>
+  <div class="pic"><svg width="34" height="31" style="color:#3b6fd8"><use href="#tee"/></svg><span class="chip dark" style="position:absolute;top:4px">앞면을 보여주세요</span><div style="position:absolute;inset:16px 42px 4px;border:1.5px dashed #3b82f6"></div></div></div>
+ <div class="arrow">↓</div>
+ <div class="card"><div class="text"><h3><span class="num">2</span>탐지<span class="badge">YOLOE</span></h3><p>안내선 주변에서 옷을 찾고<br>잘리지 않고 충분히 크게 잡혔는지 본다</p><div class="note">그대로 2초 동안 유지되면 다음 단계로 넘어간다</div></div>
+  <div class="pic"><svg width="34" height="31" style="color:#3b6fd8"><use href="#tee"/></svg><div style="position:absolute;inset:12px 42px 6px;border:1.5px solid #f97316"></div><span class="chip dark" style="position:absolute;right:6px;bottom:6px">2초 유지</span></div></div>
+ <div class="arrow">↓</div>
+ <div class="card"><div class="text"><h3><span class="num">3</span>크롭<span class="badge">탐지 마스크</span><span class="badge">YuNet</span></h3><p>옷 부분만 잘라 배경을 흰색으로 덮고<br>함께 찍힌 얼굴을 지운 뒤 저장한다</p></div>
+  <div class="pic white"><svg width="38" height="34" style="color:#3b6fd8"><use href="#tee"/></svg></div></div>
+</div>
+<div class="arrow">↓<small>두 장이 모두 저장되면</small></div>
+<div class="card soft"><div class="text"><h3><span class="num grey">4</span>예비 분류<span class="badge grey">ResNet18</span></h3><p>상의 / 하의 / 외투를 미리 정해 둔다<br>GPT가 답하지 못할 때만 이 답을 쓴다</p><div class="note">직접 학습한 분류 모델. 실험에서 GPT가 더 정확해(29벌 중 28벌) 종류는 GPT가 정한다</div></div>
+ <div class="pic white"><span class="chip">예비 답</span></div></div>
+<div class="arrow">↓</div>
+<div class="group dash">
+ <div class="tag">GPT에 두 장을 한 번에 보낸다</div>
+ <div class="card flat"><div class="text"><h3><span class="num">5</span>방향 확인<span class="badge">GPT</span></h3><p>두 장이 실제로 앞면과 뒷면인지 본다<br>바뀌어 찍혔으면 순서를 바로잡는다</p><div class="note">같은 면이 두 번 찍혔으면 빠진 면만 다시 찍는다</div></div>
+  <div class="pic white"><span><svg width="28" height="25" style="color:#2f63d6"><use href="#tee"/></svg> <svg width="28" height="25" style="color:#7da2ea"><use href="#tee"/></svg><br><span class="chip blue">앞 ✓</span> <span class="chip blue">뒤 ✓</span></span></div></div>
+ <div class="gap"></div>
+ <div class="card flat"><div class="text"><h3><span class="num">6</span>종류·속성 추출<span class="badge">GPT</span><span class="badge">속성 표</span></h3><p>상의·하의·외투와 세부 종류, 색, 무늬, 소매, 길이를<br><b>정해진 단어 목록에서만</b> 골라 받는다</p><div class="note">설명 문장도 함께 받는다. 세부 종류와 종류가 어긋나면 다시 묻는다</div></div>
+  <div class="pic white"><span style="text-align:center"><span class="chip blue">상의</span><br><span class="chip">티셔츠</span><span class="chip">파랑</span><span class="chip">무지</span><br><span class="chip">반소매</span><span class="chip">보통</span></span></div></div>
+</div>
+<div class="arrow">↓</div>
+<div class="card flat"><div class="text"><h3><span class="num">7</span>DB 등록<span class="badge">Supabase</span></h3><p>앞면 사진을 저장소에 올리고<br>종류, 속성, 설명을 옷 한 벌의 한 줄로 저장한다</p><div class="note">저장한 줄을 다시 읽어 사진까지 맞는지 확인한 뒤 화면에 알린다</div></div>
+ <div class="pic white"><span style="font-size:8.5px;text-align:center;line-height:2"><span class="chip dark">clothes</span> 표의 한 줄<br><span class="chip dark">clothes-images</span> 앞면 사진</span></div></div>
+<div class="arrow">↓</div>
+<div class="bar">옷 한 벌이 옷장(DB)에 등록된다</div>
+</body></html>

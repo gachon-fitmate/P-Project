@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>칸 번호</title>
+<link rel="stylesheet" href="style.css">
+<style>
+ .closet { border: 3px solid #4b5563; border-radius: 6px; padding: 18px 10px 12px; background: #fafafa; }
+ .rail { height: 5px; background: #6b7280; border-radius: 3px; margin: 0 4px 0; }
+ .grid { display: grid; grid-template-columns: 92px repeat(8, 1fr); align-items: center; row-gap: 6px; }
+ .grid .lab { font-size: 9.5px; font-weight: 700; color: #374151; line-height: 1.3; }
+ .grid .lab span { display: block; font-weight: 500; color: #6b7280; font-size: 8.5px; }
+ .cell { text-align: center; font-size: 11px; }
+ .hanger svg { display: block; margin: 0 auto; }
+ .front { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #2563eb; color: #fff; font-weight: 800; }
+ .record { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #e5e7eb; color: #374151; font-weight: 700; }
+ .gpio { font-size: 9.5px; color: #4b5563; }
+ .eye { text-align: center; font-size: 10px; color: #4b5563; margin-top: 8px; }
+ .rule { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+ .rule .box { background: #f3f4f6; border-radius: 8px; padding: 8px 10px; font-size: 10px; line-height: 1.6; color: #374151; }
+ .rule b { color: #1c1c1e; }
+</style>
+<body>
+<div class="bar">옷장 앞에서 봤을 때 맨 왼쪽이 1번 칸</div>
+<div class="arrow">↓</div>
+<div class="closet">
+ <div class="grid">
+  <span></span>
+  <div class="cell" style="grid-column: 2 / span 8"><div class="rail"></div></div>
+  <span class="lab">옷걸이</span>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/><rect x="5" y="15" width="16" height="14" rx="2" fill="#93b4f0"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/><rect x="5" y="15" width="16" height="14" rx="2" fill="#1f2937"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/><rect x="5" y="15" width="16" height="14" rx="2" fill="#9ca3af"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/></svg></div>
+  <div class="cell hanger"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M13 0 v5 M13 5 L2 14 h22 Z" stroke="#6b7280" stroke-width="1.6" fill="none"/><rect x="5" y="15" width="16" height="14" rx="2" fill="#c9a97a"/></svg></div>
+  <span class="lab">보이는 번호<span>화면·음성·LED</span></span>
+  <div class="cell"><span class="front">1</span></div><div class="cell"><span class="front">2</span></div><div class="cell"><span class="front">3</span></div><div class="cell"><span class="front">4</span></div>
+  <div class="cell"><span class="front">5</span></div><div class="cell"><span class="front">6</span></div><div class="cell"><span class="front">7</span></div><div class="cell"><span class="front">8</span></div>
+  <span class="lab">LED 핀<span>ESP32 GPIO</span></span>
+  <div class="cell gpio">13</div><div class="cell gpio">14</div><div class="cell gpio">23</div><div class="cell gpio">25</div><div class="cell gpio">27</div><div class="cell gpio">33</div><div class="cell gpio">32</div><div class="cell gpio">26</div>
+  <span class="lab">기록 번호<span>DB·내부 카메라</span></span>
+  <div class="cell"><span class="record">8</span></div><div class="cell"><span class="record">7</span></div><div class="cell"><span class="record">6</span></div><div class="cell"><span class="record">5</span></div>
+  <div class="cell"><span class="record">4</span></div><div class="cell"><span class="record">3</span></div><div class="cell"><span class="record">2</span></div><div class="cell"><span class="record">1</span></div>
+ </div>
+</div>
+<div class="eye">↑ 옷장 앞에 선 사람의 눈</div>
+<div class="rule">
+ <div class="box"><b>보이는 번호 = 9 − 기록 번호</b><br>내부 카메라 화면에서는 왼쪽·오른쪽이 반대라, DB의 <code>storage_location</code>은 카메라 왼쪽을 1번으로 적는다. 저장된 값은 그대로 두고 보여 줄 때만 뒤집는다.</div>
+ <div class="box"><b>어디서 뒤집나</b><br>태블릿 화면 <code>service.jsx</code>, AI 비서 <code>assistant.py</code>, LED로 보낼 때 <code>hub.py</code>, 실시간 화면 <code>closet_view.py</code></div>
+</div>
+</body></html>

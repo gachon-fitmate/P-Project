@@ -37,7 +37,7 @@ def main():
     a = p.parse_args()
     door, hang = read(a.logs, a.day)
     pr = Pair()
-    for t, act, call in door:  # ponytail: a call's time is when pi_cam printed it, ~1-3 s after the move ended
+    for t, act, call in door:  # limit: a call's time is when pi_cam printed it, ~1-3 s after the move ended
         pr.move(act, t, t, item=call)
     for e in hang:
         pr.hanger(e["t"], e["slot"], e["dir"], e.get("state"), e.get("was"))

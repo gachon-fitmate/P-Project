@@ -155,7 +155,7 @@ nav small, .place, .info > .detail { font-variant-numeric: tabular-nums; }
   *, *::before { animation: none !important; transition: none !important; }
 }
 
-/* 대기·거울 화면: 예전 초록빛 회색 글씨를 중립 회색으로. 화면 전체 단추라 누를 때 작아지지 않게 */
+/* 대기·거울 화면: 중립 회색 글씨. 화면 전체 단추라 누를 때 작아지지 않게 */
 .standby-hint { color: #8e8e93; font-weight: 500; letter-spacing: -0.2px; }
 .mirror .standby-hint { color: rgba(255, 255, 255, 0.8); }
 .standby.rest:active { transform: none; }

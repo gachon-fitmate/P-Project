@@ -1,52 +1,21 @@
-# P-Project
-# 수정될 가능성 다분
+# Fitmate: 옷을 알아보는 스마트 옷장
 
-# 최초 한 번: uv.lock 생성
-# uv lock
+가천대학교 AI P-실무프로젝트 스마트 옷장 팀 저장소입니다.
 
-# uv.lock에 기록된 버전으로 설치
-# uv sync --locked
+**최종본은 [`final`](final/) 폴더에 있습니다 → [`final/README.md`](final/README.md)**
+(소개, 주요 기능, 구성도, 설치·실행 방법)
 
-추천 시스템/
-├── database/
-│   ├── init.py
-│   ├── clients.py          # Supabase·ChromaDB 연결
-│   ├── clothes.py          # 의류 상태·사진·보관 위치 조회
-│   ├── vectors.py          # 의류 벡터 저장·검색
-│   ├── preferences.py      # 사용자 선호도 조회·저장
-│   ├── history.py          # 추천 이력·피드백 저장
-│   ├── index_clothes.py    # 보유 의류 임베딩 등록·갱신
-│   └── schema.sql          # DB 테이블·접근 정책
-│
-├── recommendation/
-│   ├── init.py
-│   ├── api.py              # 추천·피드백 요청 접수
-│   ├── graph.py            # LangGraph 노드·연결·조건 분기
-│   ├── state.py            # 노드 사이에 전달할 공통 상태
-│   ├── nodes.py            # 각 단계의 실행 함수
-│   ├── schemas.py          # 입력·LLM 출력·최종 응답 형식
-│   ├── prompts.py          # 의도 분석·코디 생성 프롬프트
-│   ├── llm.py              # LLM 호출
-│   ├── embedding.py        # 등록·검색 공통 임베딩 생성
-│   ├── weather.py          # 날씨 조회
-│   ├── retrieval.py        # 적격 의류 필터링·벡터 검색
-│   ├── ranking.py          # 코디 조합·유사도·선호도 정렬
-│   ├── feedback.py         # 별점·선택에 따른 선호도 갱신
-│   ├── speech.py           # 음성 인식
-│   ├── led.py              # 보관 위치 점등
-│   ├── config.py           # 모델·환경변수·추천 기준
-│   └── ui.py               # 화면이 별도로 없다면 추가
-│
-├── .env
-├── .env.example
-├── .gitignore
-├── requirements.txt
-└── README.md
+<a href="final/README.md"><img src="final/docs/architecture.png" width="900" alt="전체 구성"></a>
 
-- [ClosetCam](ClosetCam/): 옷장 카메라(옷 입출고 추적). 실행 방법은 `ClosetCam/README.md`
+## 개발 중에 쓴 것
 
+`final` 밖의 폴더들은 개발하면서 각 부분을 만들고 시험한 기록입니다. 최종본에 필요한 것은 모두 `final`에 들어 있습니다.
 
-## Docker: API와 React/Nginx 분리
+- [`ClosetCam`](ClosetCam/): 옷장 카메라(옷 입출고 추적) 개발본. 실행 방법은 [`ClosetCam/README.md`](ClosetCam/README.md)
+- [`vision_model1`](vision_model1/): 옷 등록 모델 개발본
+- `Recommendation`, `DataBase`, `frontend`: 코디 추천 웹 개발본. 아래 Docker로 따로 띄울 수 있습니다
+
+### Docker: API와 React/Nginx 분리
 
 | 파일 | 역할 |
 |---|---|
@@ -57,7 +26,7 @@
 기존 `Dockerfile`은 단일 컨테이너 참고용으로 유지하며 Compose/CD는 새 파일을 사용합니다.
 프런트 이미지에는 Python, API 키, Chroma DB가 포함되지 않습니다.
 
-### 로컬 실행
+#### 로컬 실행
 
 ```powershell
 docker compose up --build -d --wait
@@ -69,7 +38,7 @@ docker compose logs -f api frontend
 기존 볼륨은 재배포 시 유지됩니다. 이미지 변경만으로 DB는 덮어쓰지 않습니다.
 `docker compose down -v`는 DB 볼륨까지 삭제하므로 데이터 유지 시 사용하지 않습니다.
 
-### 운영 설정
+#### 운영 설정
 
 서버 `.env` 또는 셸에 두 이미지 참조를 지정합니다. 가능하면 digest를 사용합니다.
 
@@ -88,7 +57,7 @@ docker compose -f docker-compose.prod.yml up -d --wait
 API는 아직 `IMPORT_USER_ID` 단일 사용자와 `http.server` 기반입니다.
 Nginx 분리만으로 로그인 인증이나 운영용 ASGI 서버 전환이 완료되지는 않습니다.
 
-### 독립 배포 및 확장
+#### 독립 배포 및 확장
 
 프런트 이미지 변수만 변경한 뒤 아래 명령으로 프런트만 교체할 수 있습니다.
 

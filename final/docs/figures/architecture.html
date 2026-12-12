@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>전체 구성</title>
+<link rel="stylesheet" href="style.css">
+<style>
+ body { --w: 900px; }
+ .row { display: grid; grid-template-columns: 150px 52px 170px 66px 224px 46px 1fr; align-items: stretch; }
+ .col { border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+ .col h4 { font-size: 11.5px; font-weight: 800; margin: 0 2px 2px; }
+ .col h4 span { font-weight: 500; color: #6b7280; font-size: 9.5px; margin-left: 3px; }
+ .hw { background: #f3f4f6; } .pi { background: #fdf2e6; } .pc { background: #eef4ff; border: 1.5px solid #3b82f6; } .user { background: #f3f4f6; }
+ .box { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 7px 8px; font-size: 10px; line-height: 1.5; color: #374151; }
+ .box b { display: block; font-size: 11px; color: #1c1c1e; }
+ .box { position: relative; } .box .port { position: absolute; top: 7px; right: 8px; font-size: 9px; font-weight: 700; color: #1d4ed8; background: #eef4ff; border-radius: 4px; padding: 0 4px; }
+ .box.side { border-style: dashed; }
+ .link { display: flex; flex-direction: column; justify-content: center; gap: 18px; text-align: center; font-size: 9px; color: #4b5563; line-height: 1.35; padding: 0 3px; }
+ .link i { display: block; font-style: normal; font-size: 15px; color: #6b7280; line-height: 1; }
+ .down { display: grid; grid-template-columns: 150px 52px 170px 66px 224px 46px 1fr; text-align: center; font-size: 9px; color: #4b5563; padding: 4px 0; }
+ .cloud { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: #f9fafb; border: 1px dashed #c7ccd4; border-radius: 12px; padding: 10px; }
+ .cloud h4 { grid-column: 1 / -1; font-size: 11.5px; font-weight: 800; margin: 0 2px; }
+</style>
+<body>
+<div class="row">
+ <div class="col hw"><h4>옷장<span>하드웨어</span></h4>
+  <div class="box"><b>문 카메라</b>USB 1080p<br>옷이 드나드는 문 앞</div>
+  <div class="box"><b>내부 카메라</b>USB 720p<br>옷걸이 봉 8칸</div>
+  <div class="box"><b>문 자석 센서</b>리드 스위치, GPIO18</div>
+  <div class="box"><b>칸 LED 8개</b>ESP32 (USB)</div>
+ </div>
+ <div class="link"><span><i>→</i>USB·GPIO</span><span><i>←</i>USB</span></div>
+ <div class="col pi"><h4>라즈베리파이 5</h4>
+  <div class="box"><b>pi_stream</b><span class="port">:8090 :8091</span>문 카메라 영상, 문 열림·닫힘, 옷걸이 기록을 내보냄</div>
+  <div class="box"><b>incam_events</b>내부 카메라로 어느 칸에 옷이 생기고 없어졌는지 판정</div>
+  <div class="box"><b>pi_led</b>서버가 보낸 칸 번호대로 ESP32의 LED를 켬</div>
+ </div>
+ <div class="link"><span><i>→</i>와이파이<br>영상·문 상태<br>옷걸이 기록</span><span><i>←</i>/ws/led<br>켤 칸 번호</span></div>
+ <div class="col pc"><h4>서버 PC<span>Windows, run.ps1 이 모두 켬</span></h4>
+  <div class="box"><b>문 출입 판정 <code>live.py</code></b>어떤 옷이 들어가고 나갔는지, 몇 번 칸인지 짝 맞춰 DB에 씀</div>
+  <div class="box"><b>등록·LED·확인할 옷 <code>hub.py</code></b><span class="port">:8502</span>옷 등록, LED 요청, 옷장 변화 알림(웹소켓)</div>
+  <div class="box"><b>추천·비서 <code>api.py</code></b><span class="port">:8501</span>코디 추천(LangGraph), AI 비서, 날씨</div>
+  <div class="box"><b>사이트 <code>web</code></b><span class="port">:8000</span>https, key 확인 뒤 위 서버로 연결</div>
+  <div class="box side"><b>실시간 화면 <code>closet_view.py</code></b><span class="port">:8095</span>두 카메라와 판정, 칸 다시 그리기 (PC에서만)</div>
+ </div>
+ <div class="link"><span><i>←</i>https<br>:8000</span></div>
+ <div class="col user"><h4>쓰는 사람</h4>
+  <div class="box"><b>태블릿</b>앱(fitmate.apk) 또는 브라우저. 내 옷장, 코디 추천, 옷 등록, "헤이 핏메이트"</div>
+  <div class="box side"><b>천장 조명 폰</b>파이 :8091 에서 문이 열리면 플래시를 켬</div>
+ </div>
+</div>
+<div class="down"><span></span><span></span><span></span><span></span><span>↕ 옷 목록·사진, GPT 요청</span><span></span><span></span></div>
+<div class="cloud"><h4>데이터와 AI</h4>
+ <div class="box"><b>Supabase</b>옷 표 <code>clothes</code>(종류·속성·칸 번호)와 옷 사진</div>
+ <div class="box"><b>OpenAI</b>옷 종류·속성, 코디 추천, 비서, 받아쓰기·실시간 대화</div>
+ <div class="box"><b>Chroma</b>서버 PC 안의 옷 검색 목록(추천할 때 비슷한 옷 찾기)</div>
+</div>
+</body></html>
