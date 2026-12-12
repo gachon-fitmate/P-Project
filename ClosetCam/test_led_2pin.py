@@ -79,9 +79,9 @@ def test_wiring():
     assert all(p.log == [1] for p in m.leds)
     m.handle("L5 ON")
     assert lit(m) == [5] and m.leds[4].log[-1] == 0
-    for wrong in ("25,  # slot 1", "34,  # slot 1", "12,  # slot 1"):       # twice / input only / boot pin
+    for wrong in ("14,  # slot 1", "34,  # slot 1", "12,  # slot 1"):       # twice / input only / boot pin
         try:
-            esp(pin=("23,  # slot 1", wrong))
+            esp(pin=("13,  # slot 1", wrong))
             assert False, wrong
         except ValueError:
             pass

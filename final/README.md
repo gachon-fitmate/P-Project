@@ -82,9 +82,9 @@ powershell -ExecutionPolicy Bypass -File test.ps1
 
 | 칸 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
-| ESP32 GPIO | 23 | 25 | 26 | 27 | 32 | 33 | 13 | 14 |
+| ESP32 GPIO | 13 | 14 | 23 | 25 | 27 | 33 | 32 | 26 |
 
-실제 배선에서 1·2·5번 칸은 확인했고 나머지는 아직입니다. 다르면 `ClosetCam/esp_led_2pin/main.py` 맨 위 `PINS`만 고칩니다.
+1번 칸은 옷장 앞에서 봤을 때 맨 왼쪽입니다. 12-12 실제 배선에서 1→8번이 왼쪽부터 차례로 켜지는 것을 확인했습니다. 다르면 `ClosetCam/esp_led_2pin/main.py` 맨 위 `PINS`만 고칩니다.
 
 **칸 LED, NeoPixel** — 1번 칸 DIN ← GPIO16(330Ω), 칸끼리 DOUT → DIN, 5V와 GND는 나란히. 이은 순서가 칸 번호입니다.
 

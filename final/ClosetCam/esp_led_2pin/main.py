@@ -13,16 +13,17 @@ import time
 import machine
 
 # ---- wiring: change only here ------------------------------------------------------------------------------------------
-# The order of the Arduino test sketch. Seen on the real wiring (12-11): slots 1, 2 and 5, and ON = 1. The others NOT YET.
+# Slot 1 = the leftmost LED seen from the front of the closet. Matched from a video of the real rail (12-12: slots 1->8 on,
+# 8->1 off, with the old order 23 25 26 27 32 33 13 14), then seen on the real wiring: 1->8 light left to right. ON = 1.
 PINS = (
-    23,  # slot 1
-    25,  # slot 2
-    26,  # slot 3
-    27,  # slot 4
-    32,  # slot 5
+    13,  # slot 1
+    14,  # slot 2   the chip drives this pin for a moment while it resets: a short flash is possible
+    23,  # slot 3
+    25,  # slot 4
+    27,  # slot 5
     33,  # slot 6
-    13,  # slot 7
-    14,  # slot 8   the chip drives this pin for a moment while it resets: a short flash is possible
+    32,  # slot 7
+    26,  # slot 8
 )
 ON = 1  # 1: GPIO -> resistor -> LED long leg, short leg -> GND.  0: 3V3 -> LED -> resistor -> GPIO
 # ------------------------------------------------------------------------------------------------------------------------
