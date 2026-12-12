@@ -12,7 +12,7 @@ function mockFetch(outfit){
  vi.stubGlobal('fetch',fetch);return fetch;
 }
 test('sidebar filters categories and carries selected clothing into recommendation',async()=>{
- const fetch=mockFetch({ok:true,json:async()=>({recommendation_id:'rec-1',reason:'출근에 맞는 단정한 코디',search_queries:{bottom:'단정한 검정 바지'},outfits:[{id:'outfit-1',summary:'흰색 셔츠 + 검정 슬랙스 · 평균 유사도 87.6%',items:[{...clothes[0],similarity:null},{...clothes[1],similarity:.876}]},{id:'outfit-2',summary:'흰색 셔츠 + 회색 슬랙스 · 평균 유사도 80.1%',items:[{...clothes[0],similarity:null},{...clothes[1],id:'bottom-2',similarity:.801}]}]})});
+ const fetch=mockFetch({ok:true,json:async()=>({recommendation_id:'rec-1',reason:'출근에 맞는 단정한 코디',search_queries:{bottom:'단정한 검정 바지'},outfits:[{id:'outfit-1',summary:'흰색 셔츠 + 검정 슬랙스',items:[{...clothes[0],similarity:null},{...clothes[1],similarity:.876}]},{id:'outfit-2',summary:'흰색 셔츠 + 회색 슬랙스',items:[{...clothes[0],similarity:null},{...clothes[1],id:'bottom-2',similarity:.801}]}]})});
  const user=userEvent.setup();render(<App/>);
  await screen.findByRole('button',{name:'흰 셔츠 선택'});
  expect(screen.queryByRole('button',{name:'검정 바지 선택'})).toBeNull();
@@ -25,19 +25,19 @@ test('sidebar filters categories and carries selected clothing into recommendati
  await user.click(screen.getByRole('button',{name:'이 옷으로 추천 받기'}));
  await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
  await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
- await screen.findByText('유사도 87.6%');
- expect(screen.getAllByText('유사도 계산 대상 아님')).toHaveLength(2);
- expect(screen.getByText('단정한 검정 바지')).toBeTruthy();
+ await screen.findByText('단정한 검정 바지');
+ // API가 유사도를 보내도 화면에는 유사도를 보이지 않는다.
+ expect(screen.queryByText(/유사도/)).toBeNull();
  // 공통 추천 이유는 한 번만, 코디마다 실제 옷 요약이 보이고 추천 ID는 보이지 않는다.
  expect(screen.getAllByText('출근에 맞는 단정한 코디')).toHaveLength(1);
- expect(screen.getByText('흰색 셔츠 + 검정 슬랙스 · 평균 유사도 87.6%')).toBeTruthy();
- expect(screen.getByText('흰색 셔츠 + 회색 슬랙스 · 평균 유사도 80.1%')).toBeTruthy();
+ expect(screen.getByText('흰색 셔츠 + 검정 슬랙스')).toBeTruthy();
+ expect(screen.getByText('흰색 셔츠 + 회색 슬랙스')).toBeTruthy();
  expect(screen.queryByText(/추천 ID/)).toBeNull();
  const call=fetch.mock.calls.find(([url])=>url==='/api/outfit');
- expect(JSON.parse(call[1].body).selected_clothing_id).toBe('top-1');
+ expect(JSON.parse(call[1].body).selected_clothing_ids).toEqual(['top-1']);
  await user.click(screen.getByRole('button',{name:'상의 1'}));
  await user.click(screen.getByRole('button',{name:'추천 받기'}));
- expect(screen.getByText('유사도 87.6%')).toBeTruthy();
+ expect(screen.getByText('흰색 셔츠 + 검정 슬랙스')).toBeTruthy();
 });
 test('stream progress is visible before final result, clarification recovers form',async()=>{
  let release;
@@ -245,7 +245,7 @@ test('after retries run out, items can be excluded or kept for a fresh recommend
  await screen.findByText('코디 5');
  const body=JSON.parse(fetch.mock.calls.filter(([url])=>url==='/api/outfit').at(-1)[1].body);
  expect(body.excluded_clothing_ids).toEqual(['top-1']);
- expect(body.selected_clothing_id).toBe('bottom-1');
+ expect(body.selected_clothing_ids).toEqual(['bottom-1']);
  expect(body.previous_attempts).toEqual([]);
  // 새 추천이므로 다시 받기 횟수가 리셋되고, 같은 조건(뺀 옷 포함)으로 다시 받을 수 있다.
  await user.click(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'}));
@@ -256,4 +256,91 @@ test('after retries run out, items can be excluded or kept for a fresh recommend
  // 빼기로 한 옷은 칩에서 취소할 수 있다.
  await user.click(screen.getByRole('button',{name:'흰 셔츠 빼기 취소'}));
  expect(screen.queryByRole('group',{name:'빼기로 한 옷'})).toBeNull();
+});
+test('up to two clothes, one per category, and clicking again cancels',async()=>{
+ const wardrobe=[...clothes,{id:'top-2',name:'회색 니트',category:'top'}];
+ const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes:wardrobe})}:{ok:true,json:async()=>({recommendation_id:'rec-1',reason:'출근',search_queries:{},outfits:[]})});
+ vi.stubGlobal('fetch',fetch);
+ const user=userEvent.setup();render(<App/>);
+ await user.click(await screen.findByRole('button',{name:'흰 셔츠 선택'}));
+ // 같은 영역(상의)의 다른 옷은 고를 수 없고, 이유가 안내된다.
+ expect(screen.getByRole('button',{name:'회색 니트 선택'}).disabled).toBe(true);
+ expect(screen.getByRole('note').textContent).toContain('상의는 이미 한 벌을 골랐어요');
+ // 고른 옷을 다시 누르면 취소되고 같은 영역을 다시 고를 수 있다.
+ await user.click(screen.getByRole('button',{name:'흰 셔츠 선택 취소'}));
+ expect(screen.getByRole('button',{name:'회색 니트 선택'}).disabled).toBe(false);
+ await user.click(screen.getByRole('button',{name:'회색 니트 선택'}));
+ await user.click(screen.getByRole('button',{name:'하의 1'}));
+ await user.click(screen.getByRole('button',{name:'검정 바지 선택'}));
+ // 두 벌을 고르면 남은 영역(외투)도 더 고를 수 없다.
+ await user.click(screen.getByRole('button',{name:'외투 1'}));
+ expect(screen.getByRole('button',{name:'울 코트 선택'}).disabled).toBe(true);
+ expect(screen.getByRole('note').textContent).toContain('최대 2벌까지');
+ expect(within(screen.getByRole('group',{name:'고른 옷'})).getByText('고른 옷 2/2')).toBeTruthy();
+ await user.click(screen.getByRole('button',{name:'이 옷으로 추천 받기'}));
+ await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url==='/api/outfit')).toBe(true));
+ const body=JSON.parse(fetch.mock.calls.find(([url])=>url==='/api/outfit')[1].body);
+ expect(body.selected_clothing_ids).toEqual(['top-2','bottom-1']);
+ // 추천 화면에서 한 벌만 빼면 나머지는 그대로 남는다.
+ await user.click(within(screen.getByRole('group',{name:'기준 옷'})).getByRole('button',{name:'고른 옷에서 회색 니트 빼기'}));
+ expect(within(screen.getByRole('group',{name:'기준 옷'})).getByText('고른 옷 1/2')).toBeTruthy();
+});
+// 다시 받기에서 새 코디가 없으면 팝업이 뜨고, 고른 선택지에 맞춰 처음 상태에서 새로 추천받는다.
+async function stuckAfterRetry(){
+ const plan={top:null,bottom:null,outer:null,reason:'출근'};
+ const found=n=>({ok:true,json:async()=>({recommendation_id:`rec-${n}`,reason:'출근',plan,search_queries:{},outfits:[{id:`o-${n}`,summary:`코디 ${n}`,items:[{...clothes[0],similarity:null},{...clothes[1],similarity:null}]}]})});
+ const none={ok:true,json:async()=>({recommendation_id:'rec-x',reason:'출근',plan,search_queries:{},outfits:[]})};
+ const replies=[found(1),none,none,found(2)];
+ const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes})}:replies.shift());
+ vi.stubGlobal('fetch',fetch);
+ const user=userEvent.setup();render(<App/>);
+ await user.click(await screen.findByRole('button',{name:'흰 셔츠 선택'}));
+ await user.click(screen.getByRole('button',{name:'하의 1'}));
+ await user.click(screen.getByRole('button',{name:'검정 바지 선택'}));
+ await user.click(screen.getByRole('button',{name:'이 옷으로 추천 받기'}));
+ await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await screen.findByText('코디 1');
+ await user.click(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'}));
+ await screen.findByRole('dialog',{name:'더 이상 다른 코디를 찾지 못했어요'});
+ const outfitBodies=()=>fetch.mock.calls.filter(([url])=>url==='/api/outfit').map(([,init])=>JSON.parse(init.body));
+ return {user,outfitBodies};
+}
+test('no new outfit on retry opens popup; close keeps screen, keep-one starts over',async()=>{
+ const {user,outfitBodies}=await stuckAfterRetry();
+ // 닫기: 화면은 그대로이고 다시 받기를 이어서 할 수 있다.
+ await user.click(screen.getByRole('button',{name:'닫기'}));
+ expect(screen.queryByRole('dialog')).toBeNull();
+ await user.click(screen.getByRole('button',{name:'다른 코디 추천받기 (2회 남음)'}));
+ const dialog=await screen.findByRole('dialog');
+ await user.click(within(dialog).getByRole('button',{name:'흰 셔츠만 남기기'}));
+ await screen.findByText('코디 2');
+ expect(screen.queryByRole('dialog')).toBeNull();
+ const last=outfitBodies().at(-1);
+ expect(last.selected_clothing_ids).toEqual(['top-1']);
+ expect(last.previous_attempts).toEqual([]);
+ expect(last.query).toBe('출근 코디');
+ // 처음 상태로 돌아가 다시 받기 횟수도 3회로 리셋된다.
+ expect(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'})).toBeTruthy();
+ expect(within(screen.getByRole('group',{name:'기준 옷'})).getByText('고른 옷 1/2')).toBeTruthy();
+});
+test('popup can hand everything to the agent or go back to edit the request',async()=>{
+ const {user,outfitBodies}=await stuckAfterRetry();
+ await user.click(screen.getByRole('button',{name:/에이전트에게 맡기기/}));
+ await waitFor(()=>expect(outfitBodies()).toHaveLength(3));
+ expect(outfitBodies().at(-1).selected_clothing_ids).toEqual([]);
+ expect(outfitBodies().at(-1).previous_attempts).toEqual([]);
+ // 맡긴 추천도 새 코디가 없으면 팝업이 다시 뜨지 않는다(다시 받기가 아니므로). 요청 바꾸기는 입력칸으로 보낸다.
+ await screen.findByText('조건에 맞는 코디를 만들 옷이 부족합니다. 요청이나 선택한 옷을 바꿔 주세요.');
+ expect(screen.queryByRole('dialog')).toBeNull();
+});
+test('edit request from popup focuses the request box without a new request',async()=>{
+ const {user,outfitBodies}=await stuckAfterRetry();
+ await user.click(screen.getByRole('button',{name:'요청 바꾸기'}));
+ expect(screen.queryByRole('dialog')).toBeNull();
+ expect(document.activeElement).toBe(screen.getByLabelText('코디 요청'));
+ expect(outfitBodies()).toHaveLength(2);
+ expect(screen.getByLabelText('코디 요청').value).toBe('출근 코디');
 });

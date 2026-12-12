@@ -1,29 +1,19 @@
-from collections.abc import Callable, Mapping
-from typing import Literal
+"""코디 추천의 분기와 실행 순서를 정의하고 실행한다.
 
-from langgraph.graph import END, START, StateGraph
-from langgraph.types import RetryPolicy
-
-from app_tracing import graph_config, langfuse, propagate_attributes
-
-from .errors import RecommendationError, RecommendationUnavailable
-
-"""코디 추천의 분기와 실행 순서를 정의한다.
-
-state.py와 nodes.py가 구현되면 build_graph에 상태 타입과 노드를 전달한다.
+build_graph()는 state.py의 상태 타입과 nodes.py의 노드로 LangGraph를 만든다.
 각 노드는 상태를 받고 갱신할 필드의 딕셔너리를 반환한다.
-"""
-"""
+recommend()는 노드마다 진행 상황을 보내며 그래프를 실행하고, 실패하면 오류를 분류한다.
+
 # ┌──────────────────────────────────┐
 # │ START · 코디 추천 요청           │
 # └────────────────┬─────────────────┘
 #                  ▼
-# review_intent · 코디 추천 의도 검토
+# review_intent · 코디 추천 의도 검토, 날짜·시간대 추출
 #   아니오 → request_reentry · 재입력 안내 → END
-#   예 → 아래 기존 추천 흐름
+#   예 → 아래 추천 흐름
 #                  ▼
 # ┌──────────────────────────────────┐
-# │ 선택한 옷 ID가 있는가?           │
+# │ 선택한 옷(최대 2벌)이 있는가?    │
 # └────────┬──────────────────┬──────┘
 #          │ 없음             │ 있음
 #          │                  ▼
@@ -36,7 +26,8 @@ state.py와 nodes.py가 구현되면 build_graph에 상태 타입과 노드를 �
 #                  ▼
 # ┌──────────────────────────────────┐
 # │ fetch_weather                    │
-# │ 현재 날씨 조회 · 지역 생략 시 서울 │
+# │ 국내 날씨 · 날짜가 있으면 예보    │
+# │ 지역 생략 시 서울                 │
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
@@ -47,29 +38,43 @@ state.py와 nodes.py가 구현되면 build_graph에 상태 타입과 노드를 �
 # ┌──────────────────────────────────┐
 # │ generate_outfit_plan             │
 # │ LLM으로 상의·하의·외투 조건 생성  │
+# │ 이전 추천과 같으면 한 번 다시     │
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
 # │ retrieve_candidates              │
 # │ ChromaDB에서 보유 의류 검색       │
-# │ 종류별 후보 확보 · 전체 최대 10개 │
+# │ 영역별 5개 · 뺀 옷 제외 · 최대 10개│
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
 # │ select_outfits                   │
 # │ 상위 3개 + 평균 유사도 0.85 이상  │
 # │ 최대 3개 추가 · 선택한 옷은 고정  │
+# │ 이미 보여 준 조합은 제외          │
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
 # │ save_recommendation              │
 # │ 사진 URL 생성 및 응답 구성        │
+# │ (DB에 저장하지 않음)              │
 # └────────────────┬─────────────────┘
 #                  ▼
 # ┌──────────────────────────────────┐
-# │ END · 추천 ID와 코디 목록 반환   │
+# │ END · 코디 목록·날씨·추천 이유    │
 # └──────────────────────────────────┘
 """
+
+from collections.abc import Callable, Mapping
+from typing import Literal
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy
+
+from app_tracing import graph_config, langfuse, propagate_attributes
+
+from .errors import RecommendationError, RecommendationUnavailable
+
 _STEPS = (
     "fetch_weather",
     "analyze_intent",
@@ -136,7 +141,7 @@ def _route_request(
 ) -> Literal["selected_clothing", "text_only", "reenter"]:
     if state.get("is_outfit_request") is not True:
         return "reenter"
-    if state.get("selected_clothing_id") is not None:
+    if state.get("selected_clothing_ids"):
         return "selected_clothing"
     return "text_only"
 
@@ -147,18 +152,24 @@ def build_graph(
 ):
     """추천 실행에 사용할 컴파일된 LangGraph를 반환한다.
 
-    입력 상태에는 query, user_id, location과 선택적인 selected_clothing_id가 있다.
-    review_intent가 먼저 코디 추천 의도를 검토한다. 무관하거나 불명확한 요청은
-    request_reentry에서 재입력 안내를 반환하고 종료한다. 새 입력은 새 실행으로 받는다.
-    load_selected_clothing은 사용자 소유의 옷 한 벌을 조회해 selected_clothing에
-    기록한다. 사용자 소유의 옷을 찾지 못하면 오류를 발생시킨다.
+    입력 상태에는 user_id, query, location과 선택적인 selected_clothing_ids(기준 옷,
+    최대 2벌), previous_attempts(다시 받기 전의 추천), excluded_clothing_ids(뺀 옷)가 있다.
+    review_intent가 먼저 코디 추천 의도를 검토하고 요청이 말하는 날짜·시간대를 뽑는다.
+    무관하거나 불명확한 요청은 request_reentry에서 재입력 안내를 반환하고 종료한다.
+    새 입력은 새 실행으로 받는다.
+    fetch_weather는 국내 지역의 현재 날씨나 그 날짜·시간대의 예보를 조회한다.
+    load_selected_clothing은 사용자 소유의 선택한 옷들을 조회해 selected_clothing에
+    기록한다. 찾지 못한 옷이 있거나 같은 영역의 옷이 두 벌이면 오류를 발생시킨다.
     analyze_intent와 generate_outfit_plan은 query, weather 및 selected_clothing이
-    있으면 해당 옷의 속성도 LLM 입력에 포함한다. 선택한 옷은 코디 조합에 고정한다.
+    있으면 해당 옷들의 속성도 LLM 입력에 포함한다. 선택한 옷은 각 영역에 고정하고
+    그 영역은 검색하지 않는다.
 
-    retrieve_candidates는 사용자 보유 의류에서 필요한 종류별 최고 후보를 먼저
-    확보하고 유사도 순으로 최대 10개 후보를 채운다.
+    generate_outfit_plan은 이전 추천과 규격 값까지 같은 조건이 나오면 한 번 더 요청한다.
+
+    retrieve_candidates는 사용자 보유 의류에서 종류별로 5개씩 검색하고(뺀 옷 제외),
+    필요한 종류별 최고 후보를 먼저 확보한 뒤 유사도 순으로 최대 10개 후보를 채운다.
     select_outfits는 후보를 유사도 기준으로 조합해 상위 3개와 유사도가 매우 높은
-    조합을 최대 3개 더 선택한다.
+    조합을 최대 3개 더 선택한다. 이전에 보여 준 조합과 완전히 같은 조합은 뺀다.
     save_recommendation은 사진 URL을 붙여 표시용 결과를 만든다. 결과는 저장하지 않는다.
 
     외부 호출이 있는 노드는 RETRY_POLICIES로 재시도한다. 일시적 오류(날씨, Supabase,
