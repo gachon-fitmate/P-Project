@@ -29,7 +29,9 @@ class RequestReviewTests(unittest.TestCase):
             with patch("Recommendation.nodes.recommendation_nodes", nodes):
                 result = recommend(
                     SimpleNamespace(id=uuid4()),
-                    RecommendationRequest(query="안녕", selected_clothing_id=selected),
+                    RecommendationRequest(
+                        query="안녕", selected_clothing_ids=[selected] if selected else []
+                    ),
                 )
             self.assertEqual(result.status, "needs_clarification")
             self.assertIn("다시 입력", result.message)

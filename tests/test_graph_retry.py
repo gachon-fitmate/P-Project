@@ -47,7 +47,9 @@ class GraphRetryTests(unittest.TestCase):
             try:
                 return recommend(
                     WardrobeUser(uuid4()),
-                    RecommendationRequest(query="출근 코디", selected_clothing_id=selected),
+                    RecommendationRequest(
+                        query="출근 코디", selected_clothing_ids=[selected] if selected else []
+                    ),
                     self.events.append if progress else None,
                 )
             finally:
