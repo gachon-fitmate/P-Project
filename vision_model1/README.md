@@ -2,6 +2,7 @@
 
 새 옷을 등록할 때 카메라 영상을 LLM에 넘기기 전에 거치는 전처리 단계다.
 영상에서 등록할 옷만 찾아 잘라내고, 옷의 종류와 속성을 정해 팀 DB에 등록한다.
+방법마다의 정확도와 지금 구성을 고른 이유는 [성능 평가](#성능-평가)에 있다.
 
 ## 처리 흐름
 
@@ -11,7 +12,7 @@
 |---|---|---|
 | 탐지 | 옷을 찾고, 등록에 쓸 만하게 찍혔는지 판정 | YOLOE (사전학습) |
 | 크롭 | 박스 영역만 자르고 옷이 아닌 픽셀을 흰색으로 덮음. 함께 잘린 얼굴은 지움 | 탐지 모델의 마스크, YuNet (사전학습) |
-| 종류 분류 | 상의 / 하의 / 외투 | ResNet18 (직접 학습) 또는 LLM |
+| 종류 분류 | 상의 / 하의 / 외투 | 속성을 추출하는 LLM (기본). ResNet18(직접 학습)은 예비 |
 | 방향 확인 | 두 장을 찍은 뒤 사진이 실제로 앞면과 뒷면인지 확인. 바뀌어 찍혔으면 바로잡고, 같은 면이면 다시 찍게 함 | 속성을 추출하는 LLM |
 | 속성 추출 | 세부 종류, 색, 무늬, 소매, 길이를 정해진 값 목록에서 선택 | OpenAI API 또는 소형 LLM |
 | DB 등록 | 앞면 크롭 이미지와 종류, 추출한 속성을 팀 DB에 저장 | Supabase |
@@ -37,6 +38,7 @@ vision_model1/
 ├── server.py           태블릿 등록 화면용 웹 서버
 ├── compare.py          종류를 정하는 방법 비교
 ├── web/index.html      태블릿 등록 화면
+├── tests/              단위 시험
 ├── docs/pipeline.png   처리 흐름 그림
 └── requirements.txt
 ```
@@ -49,6 +51,7 @@ vision_model1/
 pip install -r requirements.txt
 ```
 
+파이썬 3.13에서 확인했다. `requirements.txt` 의 버전은 개발 PC에 설치된 그대로이고, GPU로 학습하려면 PyTorch 안내에 따라 CUDA 판 `torch`, `torchvision` 을 먼저 설치한다.
 탐지 모델 가중치는 처음 실행할 때 자동으로 내려받는다.
 얼굴 탐지 모델(`weights/face_detection_yunet_2023mar.onnx`)은 [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)의 YuNet(MIT 라이선스)이다. 옷을 몸 앞에 들고 찍으면 옷 위쪽의 얼굴이 크롭에 같이 들어오는 경우가 있어, LLM에 보내거나 DB에 올리기 전에 지운다.
 
@@ -101,6 +104,15 @@ python server.py --llm --db
 브라우저는 https 로 연 화면에서만 카메라를 허용하므로, 서버를 처음 실행할 때 자체 서명 인증서를 `certs/` 에 만든다. 경고는 이 때문에 뜬다.
 옵션은 `--source` 를 빼고 웹캠 실행과 같고, 포트는 `--port` 로 바꾼다. 주소 끝에 `?camera=back` 을 붙이면 태블릿 뒷면 카메라를 쓴다.
 태블릿을 세로로 세워 쓸 때 안내선을 따로 두려면 `GUIDE_BOX_PORTRAIT` 에 값을 넣는다.
+`server.py` 를 단독으로 켜면 같은 네트워크의 누구나 접속할 수 있다. 서비스로 쓸 때는 아래처럼 사이트를 거친다.
+
+#### 서비스 사이트(ClosetVoice) 안에서
+
+실제 서비스에서는 이 화면을 `ClosetVoice` 사이트의 **옷 등록** 메뉴 안에 그대로 넣어 쓴다(`ClosetVoice/run.py` 가 `server.py` 를 함께 켠다). 사이트 안에 들어가 있으면 이 화면은 다음처럼 동작한다.
+
+- 전체 화면으로 바꾸지 않는다. 전체 화면은 사이트가 맡아서 메뉴가 가려지지 않는다.
+- **끝내기**를 누르면 처음 화면으로 돌아가는 대신 사이트에 `{type: "fitmate:finish"}` 를 알린다. 사이트는 DB에 저장된 것을 다시 읽어 확인한 뒤 다음 화면으로 넘어가고, 저장되지 않았으면 넘어가지 않는다.
+- 사이트는 이 화면의 요소 id(`start`, `next`, `result`, `guide-bar`, `busy`, `busy-text`, `message`)로 진행 상황을 읽고 음성으로 단추를 누른다. 이 id 는 바꾸지 않는다.
 
 이미 찍어 둔 사진은 다음과 같이 처리한다.
 
@@ -115,9 +127,9 @@ python -m vision.pipeline run front.jpg back.jpg --save out/
 | 파일 | 내용 |
 |---|---|
 | `weights/category_public.pt` | 1단계. 공개 데이터로만 학습한 모델. 2단계의 시작점이고 비교에도 쓴다 |
-| `weights/category.pt` | 2단계. 촬영 사진으로 이어서 학습한 모델. 등록할 때 쓴다 |
+| `weights/category.pt` | 2단계. 1단계 모델에서 시작해 촬영 사진 전부와 공개 데이터 종류별 100장을 섞어 이어서 학습한 모델. LLM 호출이 실패했을 때와 `--category resnet` 일 때 쓴다 |
 
-학습 결과는 `--out` 으로 다른 폴더에 받아 확인한 뒤 `weights/` 로 옮긴다. `--out` 을 주지 않으면 `weights/category.pt` 를 바로 덮어쓴다.
+학습 결과는 `out/weights/` 에 생긴다(`--out` 으로 바꿀 수 있다). 확인한 뒤 `weights/` 로 직접 옮긴다. 등록에 쓰는 모델을 실수로 덮어쓰지 않도록 기본 저장 위치를 `weights/` 와 나눴다.
 
 ### 1. 공개 데이터 (DeepFashion2)
 
@@ -125,7 +137,7 @@ python -m vision.pipeline run front.jpg back.jpg --save out/
 
 ```bash
 python -m vision.deepfashion2 --src <압축을 푼 폴더> --zip      # → data/public/, data/public.zip
-python -m vision.train --task category --extra data/public --out out/weights   # → out/weights/category.pt
+python -m vision.train --extra data/public    # → out/weights/category.pt
 ```
 
 만들어진 파일을 `weights/category_public.pt` 로 둔다.
@@ -162,22 +174,110 @@ data/raw/
 python -m vision.pipeline add 사진폴더      # 사진폴더/top, bottom, outer → data/raw + data/crops
 ```
 
-크롭이 `data/crops` 에 준비되면 1단계 가중치에서 이어서 학습한다.
+크롭이 `data/crops` 에 준비되면 1단계 가중치에서 이어서 학습한다. 저장소의 `weights/category.pt` 는 이 명령으로 만들었다.
 
 ```bash
-python -m vision.train --task category --init weights/category_public.pt --lr 1e-4 --out out/weights
+python -m vision.train --init weights/category_public.pt --lr 1e-4 --extra data/public --extra-per-class 100 --workers 0
+# → out/weights/category.pt  (확인한 뒤 weights/ 로 복사)
 ```
+
+공개 데이터를 섞은 이유는 [성능 평가](#성능-평가)에 있다. 촬영 사진만으로 이어서 학습하면 처음 보는 사람의 옷에서 거의 나아지지 않았다.
 
 `--init` 에는 늘 1단계 가중치(`category_public.pt`)를 준다. `category.pt` 는 이미 이어서 학습한 모델이라, 여기서 다시 시작하면 같은 사진으로 두 번 학습하게 된다.
 
-`--save-raw` 로 원본만 모았을 때는 크롭을 먼저 만든다. `--dst` 를 주지 않으면 `data/crops` 에 쓰므로, 촬영할 때 저장해 둔 크롭이 있으면 다른 폴더로 받는다.
+`--save-raw` 로 원본만 모았을 때는 크롭을 먼저 만든다. 옷은 폰 사진을 가져올 때와 같은 방법으로 고른다.
+결과는 `out/crops` 에 생기므로, 확인한 뒤 `data/crops` 로 옮긴다.
 
 ```bash
-python -m vision.pipeline crop --dst out/crops      # data/raw → out/crops
+python -m vision.pipeline crop      # data/raw → out/crops
 ```
 
 학습과 검증은 옷 단위로 나눈다. 같은 옷의 사진이 양쪽에 섞이면 검증 정확도가 실제보다 높게 나오기 때문이다.
-촬영 사진이 있으면 검증은 촬영 사진으로만 한다.
+촬영 사진이 있으면 검증은 촬영 사진으로만 한다. 공개 데이터는 `--extra-per-class` 로 종류별 장수를 정해 일부만 섞을 수 있다.
+
+### 3. 처음 보는 사람의 옷으로 평가
+
+검증용 옷은 가장 좋은 에폭을 고르는 데 쓰이므로, 그 옷으로 잰 정확도는 실제보다 높게 나온다. 또 옷을 섞어서 나누면
+같은 사람의 옷, 같은 날 같은 배경에서 찍은 사진이 학습과 검증 양쪽에 들어간다. 그래서 성능은 한 사람의 옷을 통째로
+학습에서 빼고, 그 옷으로만 잰다. 옷 번호는 가져온 순서대로 붙였으므로 번호 구간이 곧 옷 주인이다
+(06~45번, 46~75번, 76~90번이 각각 한 사람. 01~05번은 주인을 몰라 양쪽에서 뺀다).
+
+```bash
+# 46~75번을 빼고 학습 (공개 데이터를 종류별 100장 섞음)
+python -m vision.train --init weights/category_public.pt --lr 1e-4 --exclude 1-5,46-75 \
+    --extra data/public --extra-per-class 100 --workers 0 --out out/person_split/mixed
+
+# 뺀 옷으로 분류 모델끼리 비교 (LLM을 부르지 않는다). 추가 학습 전 모델은 weights/ 의 것을 함께 비교한다
+python compare.py --src data/crops --cropped --only 46-75 --weights out/person_split/mixed --no-llm
+
+# 같은 옷으로 Gemma, GPT 까지 비교
+python compare.py --src data/crops --cropped --only 46-75 --weights out/person_split/mixed
+```
+
+`--workers 0` 이면 같은 시드로 늘 같은 결과가 나온다.
+
+## 성능 평가
+
+모든 비교는 학습에 쓰지 않은 한 사람의 옷 29벌(46~75번, 크롭이 없는 58번 제외. 상의 10, 하의 9, 외투 10)로 했다.
+위 [처음 보는 사람의 옷으로 평가](#3-처음-보는-사람의-옷으로-평가)의 명령을 그대로 실행한 결과다. 옷 한 벌의 앞면·뒷면 사진으로 종류를 정하고 옷 단위로 채점한다.
+정답은 사진을 찍은 사람이 사진을 넣은 종류 폴더다.
+
+### 분류 모델 학습 방법
+
+| 모델 | 전체 | 상의 | 하의 | 외투 |
+|---|---|---|---|---|
+| 공개 데이터만 학습 (`category_public.pt`) | 22/29 (76%) | 7/10 | 9/9 | 6/10 |
+| + 촬영 사진으로 이어서 학습 | 23/29 (79%) | 8/10 | 9/9 | 6/10 |
+| + 촬영 사진과 공개 데이터 종류별 100장을 섞어 이어서 학습 | 25/29 (86%) | 6/10 | 9/9 | 10/10 |
+
+촬영 사진만으로는 1벌 더 맞힌 데 그쳤다. 촬영 사진의 수가 적어 다른 사람의 옷까지 일반화하지 못한 것으로 본다.
+공개 데이터를 섞자 외투를 모두 맞혔다. 대신 상의 2벌을 더 틀렸다.
+
+### 종류를 정하는 방법
+
+세 방법 모두 속성(세부 종류, 색 등)은 같은 GPT가 추출하고, 종류를 누가 정하는지만 다르다. 분류 모델은 위 표의 마지막 모델이다.
+
+| 종류를 정하는 쪽 | 전체 | 외투 | 한 벌 처리 시간 | GPT 토큰 (입력/출력) | 앞뒤 확인 (맞음/모름/틀림) |
+|---|---|---|---|---|---|
+| ResNet18 | 25/29 (86%) | 10/10 | 4.3초 | 3,217 / 206 | 29/0/0 |
+| Gemma (`gemma4:e4b`, 이 PC) | 21/29 (72%) | 2/10 | 16.3초 | 2,773 / 215 | 25/1/3 |
+| **GPT (`gpt-5.6`)** | **28/29 (97%)** | 9/10 | **4.0초** | 3,723 / 210 | 29/0/0 |
+
+그래서 **종류도 GPT가 속성과 같은 요청에서 정하는 것을 기본으로 둔다** (`--llm` 만 주면 이렇게 동작한다).
+
+- 가장 정확했다. 틀린 것은 외투 1벌(75번)뿐이다.
+- 시간이 늘지 않는다. 분류 모델로 종류를 정해도 속성을 묻느라 GPT를 한 번은 불러야 하는데, 그 한 번의 요청에서 종류까지 정하기 때문이다.
+- 대신 GPT 입력 토큰이 한 벌에 500개쯤(약 16%) 더 든다. 종류를 고를 목록을 함께 보내기 때문이다. 토큰을 줄여야 하면 `--category resnet` 으로 바꾼다.
+- Gemma는 외투 10벌 중 8벌을 틀렸고, 개발 PC에서 종류를 정하는 데만 한 벌에 10초가 걸려 쓰지 않는다.
+- 분류 모델은 GPT 호출이 실패했을 때 종류를 정하는 예비로 남긴다.
+
+### 크롭을 하는 이유
+
+같은 29벌을 탐지·크롭 없이 원본 사진 그대로 GPT에 보내 비교했다.
+
+```bash
+python compare.py --src data/raw --no-crop --only 46-57,59-75 --versions gpt
+```
+
+| GPT에 보낸 사진 | 전체 | 한 벌 처리 시간 | GPT 입력 토큰 |
+|---|---|---|---|
+| 크롭 | 28/29 (97%) | 4.0초 | 3,723 |
+| 원본 | 28/29 (97%) | 4.0초 | 3,147 |
+
+이 사진들은 문에 건 옷걸이를 찍어 배경이 깨끗하고 사람이 없어서, 크롭 여부가 종류 정확도를 바꾸지 않았다(틀린 옷도 75번으로 같다).
+01~05번 원본에는 얼굴이 함께 찍혀 있어 외부 API로 보내지 않으려고 이 비교에서 뺐다.
+등록 화면에서는 옷을 몸 앞에 들고 찍으므로 크롭은 정확도보다 다음 일을 한다. 이 효과들은 숫자로 재지 않았다.
+
+- 함께 찍힌 얼굴을 지워 외부 API와 DB로 보내지 않는다.
+- 입고 있는 옷과 들고 있는 옷이 함께 찍혀도 들고 있는 옷만 고른다.
+- DB와 화면에 배경 없는 옷 사진을 올린다.
+- 분류 모델은 크롭으로 학습했으므로 크롭을 넣어야 한다.
+
+### 한계
+
+- 시험 옷이 29벌이라 1벌이 3.4%p다. 한 번 측정한 값이고, 방법끼리 몇 벌 차이인지로 읽는다.
+- 크롭은 폰 사진에서 만들었다. 태블릿 카메라 앞에서 안내선에 맞춰 찍는 등록 환경과 조명, 화질, 드는 방식이 다르다.
+- 정답이 있는 것은 종류뿐이라 색, 무늬 같은 속성의 정확도는 재지 않았다.
 
 ## 다른 코드에서 사용
 
@@ -203,7 +303,6 @@ attrs = extract_attributes(session.results)   # OPENAI_API_KEY 필요. backend="
 | `waiting` | 옷을 기다리는 중. `hint` 에 통과하지 못한 이유가 들어 있다 |
 | `holding` | 옷이 잡혔고 유지 시간을 채우는 중. `remaining` 에 남은 시간(초)이 들어 있다 |
 | `captured` | 한 장 저장됨. `message` 가 다음 방향 안내로 바뀐다 |
-| `wrong_view` | 안내한 방향과 다른 면으로 판단되어 다시 요청 (방향 분류 모델을 둔 경우에만) |
 | `done` | 두 장 모두 저장됨 |
 
 LLM과 추출 항목은 `vision/config.py` 의 `LLM_BACKENDS`, `ATTRIBUTES` 에서 바꾼다.
@@ -228,7 +327,7 @@ python demo_webcam.py --llm-backend ollama
 | `gpt` | OpenAI API | 종류와 속성을 한 번의 요청으로 추출 |
 
 방향 확인은 LLM이 한다. 두 장을 다 찍은 뒤에 사진이 실제로 어느 면인지도 LLM에게 묻는다. 앞뒤가 바뀌어 찍혔으면 순서를 바로잡고, 같은 면이 두 번 찍혔으면 빠진 면만 다시 찍게 한다. 방향은 가장 먼저 부르는 LLM에게 묻는다. `--category gemma` 처럼 소형 모델이 앞에 있는 구성에서는 잘못 찍힌 사진이 유료 API까지 가지 않는다. 무지 티셔츠처럼 앞뒤를 구분할 단서가 없으면 안내한 순서를 그대로 믿는다.
-촬영 직후에 분류 모델로 방향을 거르는 경로도 코드에 있지만(`weights/view.pt` 가 있을 때만 동작), 방향 분류 모델은 저장소에 포함하지 않았고 기본 구성에서는 쓰지 않는다.
+처음에는 방향도 분류 모델로 거르려 했지만, 앞뒤가 비슷한 옷이 많아 사진만으로 학습하기 어려웠다. 속성을 물을 때 같은 요청에서 방향까지 확인하면 호출이 늘지 않아 LLM에 맡겼다.
 
 속성 이름은 팀 DB의 `clothes.attributes` 와 같다. 색, 무늬, 길이처럼 값 목록이 있는 속성은 LLM이 그 안에서만 답하도록 응답 형식으로 제한한다. 답이 정해진 값으로 나와야 정답과 비교해 정확도를 잴 수 있고, DB에서도 같은 속성끼리 묶인다.
 
@@ -292,8 +391,12 @@ row = register_garment(session.results, client=connect(), attributes=attrs, mode
 python compare.py                             # resnet_public, resnet, gemma, gpt 모두
 python compare.py --versions resnet gpt       # 일부만
 python compare.py --weights 다른폴더          # 다른 폴더의 분류 모델로
-python compare.py --src data/crops --cropped --held-out   # 학습에 쓰지 않은 옷만 (오려 둔 사진으로)
+python compare.py --src data/crops --cropped --only 46-75   # 학습에서 뺀 옷만 (오려 둔 사진으로)
+python compare.py --src data/crops --cropped --only 46-75 --no-llm   # 분류 모델끼리만, LLM 비용 없이
+python compare.py --src data/raw --no-crop --only 46-57,59-75 --versions gpt   # 탐지·크롭 없이 원본 그대로
 ```
+
+`--only` 에는 `vision.train --exclude` 로 학습에서 뺀 옷 번호를 준다(위 [처음 보는 사람의 옷으로 평가](#3-처음-보는-사람의-옷으로-평가) 참고).
 
 `resnet_public` 은 촬영 사진으로 이어서 학습하기 전의 분류 모델(`weights/category_public.pt`)이다. 등록에는 쓰지 않고,
 이어서 학습한 효과를 보려고 비교에만 넣는다. 파일이 없으면 건너뛴다.
@@ -311,14 +414,30 @@ Langfuse 키가 있으면 옷 한 벌 × 방법 하나가 기록 하나(`compare
 
 ## 단계별 비교
 
-각 단계의 기여도를 비교할 수 있도록 `Pipeline.run()` 에서 단계를 끌 수 있다.
+각 단계의 기여도를 비교할 수 있도록 `Pipeline.run()` 에서 단계를 끌 수 있다. 크롭을 하지 않은 원본과의 비교는 `compare.py --no-crop` 으로 했다([크롭을 하는 이유](#크롭을-하는-이유)).
 
 | 인자 | 끄면 |
 |---|---|
 | `use_crop=False` | 탐지·크롭 없이 원본 사진을 그대로 사용 |
 | `remove_bg=False` | 박스만 자르고 배경은 남김 |
 | `use_category=False` | 종류 분류 생략 |
-| `use_view=False` | 방향 분류 생략 (방향 분류 모델을 둔 경우) |
+
+## 시험
+
+`vision_model1` 폴더에서 실행한다. 모델 파일, 카메라, API, DB 없이 돈다.
+
+```bash
+python -m unittest discover tests
+```
+
+| 파일 | 확인하는 것 |
+|---|---|
+| `test_detect.py` | 촬영 상태 판정, 여러 후보 중 들고 있는 옷 고르기 |
+| `test_session.py` | 시작 전에는 저장하지 않음, 2초 유지 뒤 저장, 뒤집기 전 저장 안 함, 흔들림 봐주기, 앞뒤 바로잡기와 다시 찍기 |
+| `test_llm.py` | 값 목록 제한, 세부 종류로 종류 정하기, 목록 밖 값이면 다시 묻기, 방향을 물을 때 답을 알려 주지 않기 |
+| `test_db.py` | 저장할 한 줄의 모양, 사진을 먼저 올리고 줄을 넣는 순서, 종류가 없으면 아무것도 쓰지 않기 |
+| `test_data_split.py` | 옷 단위 나누기, 옷 번호로 빼기, 공개 데이터 뽑기가 시드로 고정되는지 |
+| `test_compare.py` | `--only` 로 고른 옷만 비교에 들어가는지 |
 
 ## 라이선스
 

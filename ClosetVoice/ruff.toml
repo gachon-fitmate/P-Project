@@ -1,0 +1,6 @@
+# 등록 서버(hub.py)는 torch 때문에 파이썬 3.12 로도 돈다
+extend = "../pyproject.toml"
+target-version = "py312"
+
+[lint.isort]
+known-first-party = ["ClosetVoice", "DataBase", "Recommendation", "app_tracing", "hub"]
