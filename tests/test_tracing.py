@@ -93,7 +93,10 @@ class TracingTests(unittest.TestCase):
             }
             with patch("Recommendation.nodes.recommendation_nodes", nodes):
                 result = recommend(
-                    user, RecommendationRequest(query="blue jacket", selected_clothing_id=selected)
+                    user,
+                    RecommendationRequest(
+                        query="blue jacket", selected_clothing_ids=[selected] if selected else []
+                    ),
                 )
             self.assertIs(result, response)
             self.assertEqual(

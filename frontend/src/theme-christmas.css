@@ -1,0 +1,58 @@
+/* 크리스마스 계절 테마. <body class="theme-christmas">일 때만 적용된다.
+   style.css의 색 변수를 덮어쓰고 장식만 더한다. 화면 구조와 기능은 바꾸지 않는다.
+   글자 대비: 흰 글자/레드 #b3261e ≈ 6:1, 본문 #2b2a26/아이보리 ≈ 13:1. */
+body.theme-christmas{
+ --brand:#1f4d3a;--brand-dark:#163829;--brand-2:#2e6b50;
+ --accent:#b3261e;--accent-dark:#8f1d17;--gold:#c9a227;
+ --tint:#f4eee0;--hover:#f7f0e3;--bg:#fbf8f1;--surface:#fffdf8;
+ --focus:#c9a227;--ink:#2b2a26;--line:#e2d7c3;--line-soft:#ece3d2;
+ color:var(--ink);
+ /* 아주 옅은 눈송이 무늬 */
+ background:
+  radial-gradient(circle at 20px 20px,rgba(31,77,58,.06) 2px,transparent 2.5px) 0 0/64px 64px,
+  radial-gradient(circle at 52px 48px,rgba(179,38,30,.05) 1.5px,transparent 2px) 0 0/64px 64px,
+  var(--bg);
+}
+.theme-christmas .app-shell{background:transparent}
+
+/* 사이드바: 위쪽 레드·골드 띠와 별 */
+.theme-christmas .sidebar{background:var(--surface);border-right-color:var(--line);border-top:6px solid var(--accent);box-shadow:inset 0 3px 0 var(--gold)}
+.theme-christmas .brand{color:var(--brand)}
+.theme-christmas .brand::after{content:"★";font-size:18px;color:var(--gold);margin-left:-6px;align-self:flex-start}
+.theme-christmas nav button[aria-current=page]{background:var(--brand);box-shadow:inset 4px 0 0 var(--accent)}
+.theme-christmas .sidebar-note{color:var(--accent-dark)}
+
+/* 제목 위 작은 글자와 상단 줄 */
+.theme-christmas .eyebrow{color:var(--accent)}
+.theme-christmas .topline{color:var(--brand)}
+
+/* 선택한 옷: 골드 테두리와 리본 */
+.theme-christmas .card.selected{outline-color:var(--gold)}
+.theme-christmas .badge{color:var(--accent)}
+.theme-christmas .badge::before{content:"🎀 "}
+.theme-christmas .picked{border-color:var(--gold)}
+.theme-christmas .picked.cancelled{border-color:var(--line)}
+
+/* 진행 표시: 진행 중은 레드, 완료는 초록 */
+.theme-christmas .progress li[data-status=running]{border-color:var(--accent);background:#fbeceb}
+.theme-christmas .progress li[data-status=completed],
+.theme-christmas .progress li[data-status=reused]{border-color:var(--brand-2)}
+
+/* 추천 결과 영역 */
+.theme-christmas .criteria{background:var(--tint);border-left:4px solid var(--gold)}
+.theme-christmas .weather{border-color:var(--line)}
+.theme-christmas .weather strong{color:var(--accent)}
+.theme-christmas .prompt-panel{background:var(--surface);border-color:var(--line)}
+.theme-christmas dialog.stuck{border-top:6px solid var(--accent);background:var(--surface)}
+
+/* 테마 켜기·끄기 버튼 */
+.topline{align-items:center;gap:16px}
+.topline>span{margin-left:auto}
+.theme-toggle{padding:6px 12px;font-size:13px;border-radius:999px;letter-spacing:0}
+.theme-christmas .theme-toggle{border-color:var(--gold);color:var(--brand);background:var(--surface)}
+
+/* 내리는 눈. 클릭을 막지 않고, '동작 줄이기'를 켠 사용자에게는 보이지 않는다. */
+.snow{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+.snow i{position:absolute;top:-12px;color:#a9bfd3;text-shadow:0 0 2px #fff;animation:snow-fall linear infinite;opacity:.75}
+@keyframes snow-fall{to{transform:translate3d(var(--drift),110vh,0) rotate(180deg)}}
+@media (prefers-reduced-motion:reduce){.snow{display:none}}
