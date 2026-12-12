@@ -1,0 +1,6 @@
+ClosetCam/match/*.pt filter=lfs diff=lfs merge=lfs -text
+*.sh text eol=lf
+*.py text
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+gradlew text eol=lf
