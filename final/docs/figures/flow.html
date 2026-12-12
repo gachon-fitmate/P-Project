@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>옷이 들고 날 때</title>
+<link rel="stylesheet" href="style.css">
+<body>
+<div class="bar">문을 열고 옷을 넣거나 뺀다</div>
+<div class="arrow">↓</div>
+<div class="card flat"><div class="text"><h3><span class="num">1</span>문 열림<span class="badge">자석 센서</span><span class="badge">pi_stream</span></h3><p>파이가 문이 열린 것을 알고 문 카메라 영상을 서버로 보낸다<br>천장 조명 폰의 플래시가 켜진다</p></div></div>
+<div class="arrow">↓</div>
+<div class="group">
+ <div class="pill">문이 열려 있는 동안 두 카메라가 함께 본다</div>
+ <div class="card"><div class="text"><h3><span class="num">2</span>문 카메라 판정<span class="badge">live.py</span><span class="badge">YOLO · 비교 모델</span></h3><p>손에 든 옷을 따라가 <b>입고·출고</b>를 정하고<br>등록한 옷 중 어느 옷인지 사진과 비교해 정한다</p><div class="note">출고면 그 옷의 칸 번호를 비운다. 처음 보는 옷은 태블릿의 ‘확인할 옷’에 올라간다</div></div></div>
+ <div class="arrow">↓</div>
+ <div class="card"><div class="text"><h3><span class="num">3</span>내부 카메라 판정<span class="badge">incam_events</span></h3><p>8칸의 옷걸이를 보고<br>어느 칸에 옷이 생기고 없어졌는지 기록한다</p><div class="note">문이 닫히고 7초 뒤 옷걸이 봉 사진을 한 장 남긴다(조명은 8초 뒤 꺼짐)</div></div></div>
+</div>
+<div class="arrow">↓</div>
+<div class="card flat"><div class="text"><h3><span class="num">4</span>짝 맞추기<span class="badge">live.py</span><span class="badge">Supabase</span></h3><p>입고한 옷과, 같은 때 옷이 생긴 칸을 이어<br>DB <code>clothes.storage_location</code>에 칸 번호를 쓴다</p><div class="note">칸 번호는 기록 번호(카메라 왼쪽이 1번). 사람에게는 9 − 번호로 보여 준다</div></div></div>
+<div class="arrow">↓</div>
+<div class="card flat"><div class="text"><h3><span class="num">5</span>태블릿에 바로 반영<span class="badge">hub.py</span><span class="badge">웹소켓</span></h3><p>판정 기록이 바뀌면 허브가 <code>/ws/closet</code>으로 알리고<br>‘내 옷장’과 칸 화면이 새로고침 없이 옷 목록을 다시 받는다</p></div></div>
+<div class="arrow">↓<small>옷 위치를 묻거나 코디를 고르면</small></div>
+<div class="card flat"><div class="text"><h3><span class="num">6</span>칸 LED<span class="badge">hub.py</span><span class="badge">pi_led</span><span class="badge">ESP32</span></h3><p>화면이나 AI 비서가 칸 번호를 보내면<br>허브가 9 − 번호로 바꿔 파이를 거쳐 그 칸의 LED를 켠다</p><div class="note">기본 30초 켜진다</div></div></div>
+<div class="arrow">↓</div>
+<div class="bar">옷이 어느 칸에 있는지 화면·음성·LED가 같은 번호로 알려 준다</div>
+</body></html>

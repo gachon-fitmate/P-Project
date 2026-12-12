@@ -167,7 +167,7 @@ def hangers(log, after):
     """the inside camera's events after unix time `after`, from the end of its log (run_all.sh puts a time in front of each)"""
     try:
         with open(log, "rb") as f:
-            f.seek(max(0, f.seek(0, 2) - 262144))  # ponytail: the last 256 KB, thousands of events; a PC away longer misses older ones
+            f.seek(max(0, f.seek(0, 2) - 262144))  # limit: the last 256 KB, thousands of events; a PC away longer misses older ones
             lines = f.read().decode("utf-8", "replace").splitlines()
     except FileNotFoundError:
         return []

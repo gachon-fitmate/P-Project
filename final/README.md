@@ -1,17 +1,29 @@
-# Fitmate 최종본: 새 PC에서 처음부터 끝까지
+# Fitmate: 옷을 알아보는 스마트 옷장
 
-옷장 전체를 다른 PC로 옮기거나 처음부터 만들 때 **이 폴더만** 있으면 됩니다. 위에서부터 차례로 하면 2026-12-11에 실제로 돌던 것과 같은 상태가 됩니다.
+옷장에 드나드는 옷을 카메라가 알아보고 몇 번 칸에 걸렸는지 기록해, 태블릿에서 내 옷장을 보고 날씨에 맞는 코디를 추천받는 스마트 옷장입니다. 이 `final` 폴더가 최종본이며, 이 폴더만 있으면 새 PC에서 처음부터 똑같이 만들 수 있습니다.
 
-```
- 문 카메라(USB 1080p) ┐                         ┌ 문 출입 판정  ClosetCam/live.py  (GPU/CPU)
- 내부 카메라(USB 720p)┼→ 라즈베리파이 5 ─와이파이→ 서버 PC ┼ 추천·비서 API  ClosetVoice/api.py  :8501
- 문 자석 센서 GPIO18  ┘   pi_stream  :8090/:8091  │       ├ 등록·LED·보관함 ClosetVoice/hub.py :8502
-                          incam_events            │       └ 사이트(https)  ClosetVoice/web     :8000 → 태블릿 앱·브라우저
- 칸 LED 8개 ← ESP32 ←USB─ pi_led ←──────/ws/led───┘                ↕
- 천장 폰 후레쉬 ←─────── :8091/live (문 열림/닫힘)         팀 DB(Supabase) · OpenAI
-```
+## 주요 기능
+
+| 기능 | 하는 일 |
+|---|---|
+| 옷 등록 | 태블릿 카메라로 옷의 앞·뒤를 찍으면 옷만 잘라 내고, GPT가 종류와 속성을 정해 DB에 저장 ([처리 흐름](vision_model1/README.md#처리-흐름)) |
+| 입고·출고 판정 | 문 카메라가 어떤 옷이 들어가고 나갔는지, 내부 카메라가 몇 번 칸에 걸렸는지 정해 DB에 기록 |
+| 내 옷장 | 옷 목록과 칸별 위치. 옷장이 바뀌면 새로고침 없이 바로 반영(웹소켓) |
+| 코디 추천 | 요청 문장과 날씨(지역·날짜)에 맞춰 등록한 옷으로 코디를 짜 줌. 기준 옷 고르기, 다른 코디 받기, 옷 빼기 |
+| 칸 LED | 고른 코디나 찾는 옷이 있는 칸에 불을 켬 |
+| AI 비서 | "헤이 핏메이트"라고 부르면 말로 옷 찾기·추천·등록. 부르는 말은 기기 안에서 알아들음 |
+| 확인할 옷 | 처음 보는 옷이 들어오면 새로 등록하거나 이미 등록한 옷으로 고르게 함 |
+| 천장 조명 | 문을 열면 안 쓰는 안드로이드 폰의 플래시가 켜짐 |
+
+## 구성과 동작
+
+<img src="docs/architecture.png" width="900" alt="전체 구성: 옷장 하드웨어, 라즈베리파이 5, 서버 PC, 태블릿, Supabase·OpenAI·Chroma">
 
 옷이 들고 나면 문 카메라가 누구 옷인지 정하고, 내부 카메라가 몇 번 칸인지 정해 `clothes.storage_location`(1~8, 밖이면 빈 값)에 씁니다. 사이트가 옷을 추천하고 사용자가 다 고르면 그 칸의 LED가 30초 켜집니다.
+
+<img src="docs/flow.png" width="540" alt="옷이 들고 날 때: 문 열림, 문 카메라 판정, 내부 카메라 판정, 짝 맞추기, 태블릿 반영, 칸 LED">
+
+아래는 새 PC에서 처음부터 설치하는 순서입니다. 위에서부터 차례로 하면 시연 때와 같은 상태가 됩니다.
 
 ## 0. 준비물
 
@@ -36,7 +48,7 @@ winget install Git.Git GitHub.GitLFS astral-sh.uv OpenJS.NodeJS.LTS
 이 폴더만 받습니다(저장소 전체는 1.8 GB라 오래 걸립니다).
 
 ```powershell
-git clone --depth 1 --filter=blob:none --sparse -b orbbec_doorcam https://github.com/gachon-fitmate/P-Project.git fitmate
+git clone --depth 1 --filter=blob:none --sparse -b main https://github.com/gachon-fitmate/P-Project.git fitmate
 ```
 
 ```powershell
@@ -45,7 +57,7 @@ cd fitmate; git sparse-checkout set final; cd final
 
 ## 2. 비밀 파일
 
-GitHub에는 올리지 않습니다. **옛 PC에서 USB로** `final` 폴더 안에 그대로 넣습니다. 메신저나 공개된 곳으로 보내지 마세요.
+GitHub에는 올리지 않습니다. **쓰던 PC에서 USB로** `final` 폴더 안에 그대로 넣습니다. 메신저나 공개된 곳으로 보내지 마세요.
 
 | 파일 | 무엇 | 없으면 |
 |---|---|---|
@@ -56,6 +68,8 @@ GitHub에는 올리지 않습니다. **옛 PC에서 USB로** `final` 폴더 안�
 | `private\demo\` | 시연용 문 카메라 사진 | 시연 단추가 안 보임 |
 
 `private\pi_host.txt`, `private\pi_stream_key.txt`, `private\chroma\`는 아래 단계에서 저절로 생깁니다.
+
+`.env`의 선택 항목: 오류 알림 메일(`ALERT_SMTP_USERNAME`, `ALERT_SMTP_PASSWORD`, `ALERT_EMAIL_TO`), 카카오 지역 검색(`KAKAO_REST_API_KEY`), 실행 기록 Langfuse(`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`). 비워 두면 그 기능만 꺼집니다. 시연·제출에 쓴 DB는 옷 등록 과정을 거쳐 만든 별도 Supabase 프로젝트입니다.
 
 이어서 설치합니다. 모델(약 850 MB)과 패키지를 받아 10~20분 걸립니다. 다시 실행해도 됩니다.
 
@@ -84,7 +98,9 @@ powershell -ExecutionPolicy Bypass -File test.ps1
 |---|---|---|---|---|---|---|---|---|
 | ESP32 GPIO | 13 | 14 | 23 | 25 | 27 | 33 | 32 | 26 |
 
-1번 칸 = 옷장 앞에서 봤을 때 맨 왼쪽. 12-12 실제 봉을 찍은 영상으로 맞추고, 같은 날 실제 배선에서 1→8번이 왼쪽부터 차례로 켜지는 것을 확인함. 배선이 바뀌면 `ClosetCam/esp_led_2pin/main.py` 맨 위 `PINS`만 고칩니다. DB·카메라 기록의 칸 번호는 카메라 왼쪽이 1번이라, `hub.py`가 LED로 보낼 때 9−번호로 뒤집습니다(화면·비서도 같은 번호로 보여 줌).
+<img src="docs/slots.png" width="540" alt="칸 번호: 옷장 앞에서 봤을 때 맨 왼쪽이 1번, DB 기록 번호는 반대 순서">
+
+1번 칸 = 옷장 앞에서 봤을 때 맨 왼쪽. 실제 봉과 배선에서 1→8번이 왼쪽부터 차례로 켜지는 것을 확인했습니다. 배선이 바뀌면 `ClosetCam/esp_led_2pin/main.py` 맨 위 `PINS`만 고칩니다. DB·카메라 기록의 칸 번호는 카메라 왼쪽이 1번이라, `hub.py`가 LED로 보낼 때 9−번호로 뒤집습니다(화면·비서도 같은 번호로 보여 줌).
 
 **칸 LED, NeoPixel** — 1번 칸 DIN ← GPIO16(330Ω), 칸끼리 DOUT → DIN, 5V와 GND는 나란히. 이은 순서가 칸 번호입니다.
 
@@ -112,7 +128,7 @@ powershell -ExecutionPolicy Bypass -File pi_install.ps1 -Pi fitmate-admin@fitmat
 powershell -ExecutionPolicy Bypass -File run.ps1 -View
 ```
 
-한 번에 모두 켜지고, 하나가 죽으면 그것만 다시 켭니다. `Ctrl+C`로 모두 끕니다. 문 판정이 팀 DB에 두 번 쓰이지 않게 **한 PC에서만** 켭니다. 옛 PC의 것은 먼저 끄세요.
+한 번에 모두 켜지고, 하나가 죽으면 그것만 다시 켭니다. `Ctrl+C`로 모두 끕니다. 문 판정이 팀 DB에 두 번 쓰이지 않게 **한 PC에서만** 켭니다. 다른 PC에서 켜 둔 것은 먼저 끄세요.
 
 | 주소 | 화면 |
 |---|---|
@@ -141,7 +157,7 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 
 - 서버 주소가 앱 안에 있으므로 **주소가 바뀌면 다시 만듭니다.** 집 안에서만 쓰면 사설 주소(예: 192.168.…), 밖에서도 쓰면 공인 IP를 넣습니다.
 - 설치한 기기마다 빈 옷장이 새로 생기는 앱: 끝에 `-OwnCloset`
-- 천장 조명 앱(안 쓰는 안드로이드 폰의 후레쉬가 문을 열면 켜짐): `build_app.ps1 -Light` → `private\closet-light.apk`. 앱에 파이 주소와 `private\pi_stream_key.txt`의 값을 넣습니다.
+- 천장 조명 앱(안 쓰는 안드로이드 폰의 플래시가 문을 열면 켜짐): `build_app.ps1 -Light` → `private\closet-light.apk`. 앱에 파이 주소와 `private\pi_stream_key.txt`의 값을 넣습니다.
 
 ## 7. 다 됐는지 확인
 
@@ -166,7 +182,7 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 | `ClosetCam/match/pose.pt` | 얼굴을 옷으로 잘못 본 상자 버리기 | 공개 |
 | `ClosetCam/match/yoloe-11s-seg.pt`, `yoloe_text_pe.pt` | 옷 배경 지우기, 등록 화면의 옷 찾기 | 공개 |
 | `ClosetCam/models/incam/models/detect5.pt`, `classify-3.pt` | 내부 카메라: 옷걸이 고리 찾기, 옷이 걸렸는지 | 우리가 학습 |
-| `vision_model1/weights/category.pt` | 등록: 상의·하의·외투 | 우리가 학습 |
+| `vision_model1/weights/category.pt` | 등록: 상의·하의·외투 (예비. 기본은 GPT가 정함) | 우리가 학습 |
 | `vision_model1/weights/face_detection_yunet_2023mar.onnx` | 등록 사진에서 얼굴 지우기 | 공개 |
 | `ClosetVoice/web/public/wake/*.onnx` | "헤이 핏메이트" (기기 안에서만 들음) | 우리가 학습 |
 
@@ -178,7 +194,7 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 
 | 증상 | 할 일 |
 |---|---|
-| `setup.ps1`이 "모델이 받아지지 않았습니다" | `git lfs install` 후 다시. GitHub의 LFS 전송 한도를 넘었으면 옛 PC의 `ClosetCam\match\*.pt`를 복사 |
+| `setup.ps1`이 "모델이 받아지지 않았습니다" | `git lfs install` 후 다시. GitHub의 LFS 전송 한도를 넘었으면 쓰던 PC의 `ClosetCam\match\*.pt`를 복사 |
 | 문 카메라가 안 붙음 | 파이의 `logs/pi_stream.log`. 서버 PC에서 `ssh fitmate-admin@<파이>`가 되는지 |
 | 영상은 나오는데 출입을 놓침 | 판정이 초당 몇 장인지 보기. 5장 아래면 그래픽카드가 쓰이는지 `setup.ps1`의 "GPU:" 줄 확인 |
 | "불을 켜지 못했어요" | 파이의 `logs/pi_led.out`. 서버 주소(`~/fitmate/led_server.txt`)와 8000 포트 방화벽. LED만 시험: 파이에서 `cd ~/fitmate && pkill -f run_led.sh; venv/bin/python pi_led.py --test 3; bash tools/run_led.sh` |
@@ -191,24 +207,27 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 
 | 폴더 | 내용 | 가져온 곳 |
 |---|---|---|
-| `ClosetCam/` | 문 카메라 판정, 파이 프로그램(`pi/`), LED(`esp_led*/`, `pi_led.py`) | `orbbec_doorcam` `5b4fcc3` + AMD 그래픽카드에서 멈추던 것 수정(`live.py`) |
+| `ClosetCam/` | 문 카메라 판정, 파이 프로그램(`pi/`), LED(`esp_led*/`, `pi_led.py`) | `orbbec_doorcam` `5b4fcc3` (`live.py`는 AMD 그래픽카드에서도 돌도록 고침) |
 | `ClosetCam/models/incam/` | 내부 카메라 모델과 8칸 좌표 | `jy_incam` `497d7a6` |
-| `ClosetVoice/` | 사이트, 음성, 추천·비서 API, 앱(`android/`) | 서버·앱·`gate.js`는 `voice_ui` `1038492` + 12-11. 화면(`web/src`)은 `hj_vision_model1`의 태블릿 화면(웹 화면과 같은 방식의 추천, iOS 디자인). 음성(`useVoice.js`, `ears.js`, `voice.js`, `wakeword.js`)은 `orbbec_doorcam` `c3d960b` 그대로라 부르는 말은 기기 안에서 알아듣는다. `api.py`에 `/api/outfit`(새 옷을 검색 목록에 넣은 뒤 추천 모듈로 추천), `assistant.py`에 코디 번호로 고르기·다른 코디 추가 |
-| `DataBase/`, `Recommendation/`, `app_tracing.py` | 팀 DB 연결과 코디 추천 | `main` `3e7a1b7` (추천 모듈 최종본: 기준 옷 2벌, 다시 받기에서 앞 단계 결과 재사용). 태블릿도 같은 방식으로 요청한다 |
+| `ClosetVoice/` | 사이트, 음성, 추천·비서 API, 앱(`android/`) | 서버·앱·`gate.js`: `voice_ui` `1038492`. 태블릿 화면(`web/src`): `hj_vision_model1`. 부르는 말 인식(`useVoice.js`, `ears.js`, `voice.js`, `wakeword.js`): `orbbec_doorcam` `c3d960b`. `api.py`의 `/api/outfit`은 새 옷을 검색 목록에 넣은 뒤 추천 모듈로 추천 |
+| `DataBase/`, `Recommendation/`, `app_tracing.py` | 팀 DB 연결과 코디 추천 | `main` `3e7a1b7` (추천 모듈 최종본: 기준 옷 2벌, 다시 받기에서 앞 단계 결과 재사용) |
 | `vision_model1/` | 옷 등록 | `hj_vision_model1` `098ce5e` (팀 DB 칸 수정, 새 예비 모델, 옷 등록 화면) |
 | `ClosetLight/` | 천장 조명 앱 | `orbbec_doorcam` `5b4fcc3` |
 
-**확인한 범위 (2026-12-11, Windows 11, AMD Ryzen 5 5600, NVIDIA 없음)**: 빈 폴더에 새로 받아 `setup.ps1` → `test.ps1` 모두 통과 → `run.ps1`로 전부 켜기(파이 자리에는 녹화 영상) → 추천 한 번 끝까지 → 앱 3개 빌드. `pi_install.ps1`은 파이를 흉내 낸 폴더로만 시험했습니다. **새 PC에서 처음 확인해야 하는 것**: NVIDIA 그래픽카드로 판정, `pi_install.ps1`과 ESP32 펌웨어를 실제 기기에, 태블릿 앱 설치.
+### 시험 기록
 
-**통합본 확인 (2026-12-12 새벽, 통합 담당 PC, Windows 11)**: 옷 등록·태블릿 화면과 최종 추천 모듈을 넣은 뒤 빈 상태에서 `setup.ps1` → `test.ps1` 모두 통과 → 파이 없이 `run.ps1`로 켜서 태블릿(같은 핫스팟)에서 옷 목록, 추천(날씨, 다른 코디), 옷 등록 확인. 남은 확인: 파이(`pi_install.ps1`)와 문 카메라·LED.
+- **새 PC 설치 (2026-12-11, Windows 11, AMD Ryzen 5 5600, NVIDIA 없음)**: 빈 폴더에 새로 받아 `setup.ps1` → `test.ps1` 모두 통과 → `run.ps1`로 전부 켜기(파이 자리에는 녹화 영상) → 추천 한 번 끝까지 → 앱 3개 빌드.
+- **통합본 (2026-12-12)**: 옷 등록·태블릿 화면과 최종 추천 모듈을 넣은 뒤 `setup.ps1` → `test.ps1` 모두 통과, 태블릿에서 옷 목록·추천(날씨, 다른 코디)·옷 등록 확인.
+- **실제 옷장 시연 (2026-12-12~13)**: 라즈베리파이, 두 카메라, 칸 LED, 태블릿을 모두 붙여 입고·출고 판정, 칸 기록, 태블릿 실시간 반영, LED 켜기 확인.
+- 아직 시험하지 않은 것: NVIDIA 그래픽카드로 하는 문 판정.
 
-함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [`ClosetCam/pi`의 설명](../ClosetCam/pi/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
+함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [문 카메라 설명](../ClosetCam/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
 
 문 카메라 모델에는 비상업 조건의 공개 데이터로 만든 것이 섞여 있습니다. 상업적으로 쓰기 전에 [`ClosetCam/README.md`의 사용 조건](../ClosetCam/README.md#사용-조건)을 확인하세요.
 
 ## 참고: 로컬 모델 시험 사이트
 
-**참고용입니다. 이 폴더에는 들어 있지 않고, 최종본은 OpenAI를 씁니다.** 옛 PC에서 비서와 음성만 OpenAI 대신 PC 안의 모델로 돌려 본 시험 사이트(포트 8010)가 쓴 것입니다.
+**참고용입니다. 이 폴더에는 들어 있지 않고, 최종본은 OpenAI를 씁니다.** 개발 PC에서 비서와 음성만 OpenAI 대신 PC 안의 모델로 돌려 본 시험 사이트(포트 8010)가 쓴 것입니다.
 
 | 하는 일 | 시험 사이트 | 최종본 |
 |---|---|---|
