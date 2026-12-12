@@ -1,4 +1,7 @@
-"""추천 그래프에서 날씨, LLM, 의류 검색, 정렬과 저장을 실행한다."""
+"""추천 그래프의 노드: 요청 검토, 날씨 조회, LLM 호출, 의류 검색, 조합과 응답 구성.
+
+추천 결과는 DB에 저장하지 않고 응답으로만 돌려준다.
+"""
 
 import json
 import logging
@@ -16,6 +19,7 @@ from .errors import (
     IntentAnalysisFailed,
     InvalidRecommendationDate,
     InvalidRecommendationLocation,
+    InvalidSelectedClothing,
     RecommendationUnavailable,
     SelectedClothingNotFound,
     TransientServiceError,
@@ -43,6 +47,8 @@ from .weather import KST, WeatherLookupError, forecast_target, get_weather
 _CLOTHING_COLUMNS = "id,name,category,storage_location,image_bucket,image_path,color,attributes"
 _CATEGORIES = ("top", "bottom", "outer")
 _HIGH_SIMILARITY = 0.85
+# 영역(상의·하의·외투)마다 Chroma에서 가져올 후보 수. 합친 뒤 전체 10개로 줄인다.
+_SEARCH_PER_CATEGORY = 5
 _PHOTO_URL_EXPIRES_IN = 600
 _UNINFORMATIVE = {"기타", "해당 없음"}
 
@@ -53,8 +59,11 @@ def _clothing_item(row: dict) -> ClothingItem:
     return ClothingItem.model_validate({**row, "clothing_type": attributes.get("clothing_type")})
 
 
-def _outfit_summary(items: list[ClothingItem], average: float) -> str:
-    """'흰색 셔츠 + 회색 슬랙스 · 평균 유사도 82.4%'처럼 실제로 고른 옷으로 요약한다."""
+def _outfit_summary(items: list[ClothingItem]) -> str:
+    """'흰색 셔츠 + 회색 슬랙스'처럼 실제로 고른 옷으로 요약한다.
+
+    유사도는 조합 순위에만 쓰고 화면에는 보이지 않는다.
+    """
 
     def label(item: ClothingItem) -> str:
         kind = item.clothing_type
@@ -63,39 +72,51 @@ def _outfit_summary(items: list[ClothingItem], average: float) -> str:
         color = (item.color or "").split(",")[0].strip()
         return f"{color} {kind}" if color and color not in _UNINFORMATIVE else kind
 
-    return f"{' + '.join(label(item) for item in items)} · 평균 유사도 {average * 100:.1f}%"
+    return " + ".join(label(item) for item in items)
 
 
-def _clothing_context(state: RecommendationState) -> dict[str, str] | None:
-    selected = state.get("selected_clothing")
-    if selected is None:
-        return None
-    item = selected["item"]
-    context = {"name": item.name, "category": item.category}
-    if selected.get("description"):
-        context["description"] = selected["description"]
-    return context
+def _clothing_context(state: RecommendationState) -> list[dict[str, str]] | None:
+    """기준 옷들을 LLM 입력 [{name, category, description}] 형식으로 바꾼다. 없으면 None."""
+    contexts = []
+    for selected in state.get("selected_clothing") or []:
+        item = selected["item"]
+        context = {"name": item.name, "category": item.category}
+        if selected.get("description"):
+            context["description"] = selected["description"]
+        contexts.append(context)
+    return contexts or None
+
+
+def _fixed_items(state: RecommendationState) -> dict[str, ClothingItem]:
+    """영역(category) → 그 영역에 고정할 기준 옷."""
+    return {
+        selected["item"].category: selected["item"]
+        for selected in state.get("selected_clothing") or []
+    }
 
 
 def load_selected_clothing(state: RecommendationState) -> dict:
+    ids = [str(item_id) for item_id in state["selected_clothing_ids"]]
     db = get_supabase_client(timeout=SUPABASE_TIMEOUT)
     rows = (
         db.table("clothes")
         .select(f"{_CLOTHING_COLUMNS},description")
         .eq("user_id", str(state["user_id"]))
-        .eq("id", str(state["selected_clothing_id"]))
-        .limit(1)
+        .in_("id", ids)
         .execute()
         .data
     )
-    if not rows:
+    by_id = {row["id"]: row for row in rows}
+    if any(item_id not in by_id for item_id in ids):
         raise SelectedClothingNotFound("선택한 옷을 사용자 옷장에서 찾을 수 없습니다.")
-    row = rows[0]
+    ordered = [by_id[item_id] for item_id in ids]
+    categories = [row["category"] for row in ordered]
+    if len(set(categories)) != len(categories):
+        raise InvalidSelectedClothing("같은 종류의 옷은 한 벌만 선택할 수 있습니다.")
     return {
-        "selected_clothing": {
-            "item": _clothing_item(row),
-            "description": row.get("description"),
-        }
+        "selected_clothing": [
+            {"item": _clothing_item(row), "description": row.get("description")} for row in ordered
+        ]
     }
 
 
@@ -179,6 +200,18 @@ def generate_plan(state: RecommendationState) -> dict:
 
 
 def retrieve_candidates(state: RecommendationState) -> dict:
+    # 기준 옷이 있는 영역은 검색하지 않는다. 남은 영역이 없으면(예: 상의·하의를 고르고
+    # 외투가 필요 없는 코디) 기준 옷만으로 코디가 되므로 외부 호출 없이 끝낸다.
+    fixed = _fixed_items(state)
+    plan = state["outfit_plan"]
+    searches = [
+        (category, getattr(plan, category))
+        for category in _CATEGORIES
+        if category not in fixed and getattr(plan, category) is not None
+    ]
+    if not searches:
+        return {"candidates": [], "search_queries": {}}
+
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     name = os.getenv("CHROMA_COLLECTION", "clothes_descriptions_v1")
     collection = get_chroma_client().get_collection(name, embedding_function=None)
@@ -192,15 +225,6 @@ def retrieve_candidates(state: RecommendationState) -> dict:
     ):
         raise RecommendationUnavailable("의류 검색 컬렉션의 임베딩 설정을 확인해 주세요.")
 
-    selected = state.get("selected_clothing")
-    fixed_category = selected["item"].category if selected else None
-    plan = state["outfit_plan"]
-    searches = [
-        (category, getattr(plan, category))
-        for category in _CATEGORIES
-        if category != fixed_category
-    ]
-    searches = [(category, spec) for category, spec in searches if spec is not None]
     search_queries = {category: spec.search_text() for category, spec in searches}
     with OpenAI(timeout=OPENAI_TIMEOUT_EMBEDDING, max_retries=OPENAI_MAX_RETRIES) as ai:
         embeddings = ai.embeddings.create(
@@ -218,7 +242,7 @@ def retrieve_candidates(state: RecommendationState) -> dict:
     ):
         result = collection.query(
             query_embeddings=[embedding.embedding],
-            n_results=10 + len(excluded),
+            n_results=_SEARCH_PER_CATEGORY + len(excluded),
             where={"$and": [{"user_id": user_id}, {"category": category}]},
             include=["distances"],
         )
@@ -227,7 +251,7 @@ def retrieve_candidates(state: RecommendationState) -> dict:
             for item_id, distance in zip(result["ids"][0], result["distances"][0], strict=True)
             if item_id not in excluded
         ]
-        for item_id, distance in kept[:10]:
+        for item_id, distance in kept[:_SEARCH_PER_CATEGORY]:
             matches[item_id] = (category, 1 - distance)
     if not matches:
         return {"candidates": [], "search_queries": search_queries}
@@ -260,12 +284,12 @@ def retrieve_candidates(state: RecommendationState) -> dict:
 
 def select_outfits(state: RecommendationState) -> dict:
     plan = state["outfit_plan"]
-    selected = state.get("selected_clothing")
-    fixed = selected["item"] if selected else None
+    fixed = _fixed_items(state)
     groups = []
     for category in _CATEGORIES:
-        if fixed is not None and fixed.category == category:
-            groups.append([{"item": fixed, "similarity": None}])
+        if category in fixed:
+            # 기준 옷은 코디 조건과 상관없이 그 영역에 그대로 들어간다.
+            groups.append([{"item": fixed[category], "similarity": None}])
         elif getattr(plan, category) is not None:
             groups.append(
                 [
@@ -284,7 +308,8 @@ def select_outfits(state: RecommendationState) -> dict:
         similarities = [
             candidate["similarity"] for candidate in group if candidate["similarity"] is not None
         ]
-        average = sum(similarities) / len(similarities)
+        # 기준 옷은 유사도가 없어 평균에서 뺀다. 기준 옷만으로 된 코디는 조합이 하나뿐이다.
+        average = sum(similarities) / len(similarities) if similarities else 0.0
         combinations.append((average, items))
     # 이전에 보여 준 조합과 옷 구성이 완전히 같은 조합만 뺀다. 옷 일부가 겹치는 것은 괜찮다.
     shown = {
@@ -303,8 +328,7 @@ def select_outfits(state: RecommendationState) -> dict:
     )
     return {
         "outfits": [
-            Outfit(id=uuid4(), items=items, summary=_outfit_summary(items, average))
-            for average, items in picks
+            Outfit(id=uuid4(), items=items, summary=_outfit_summary(items)) for _, items in picks
         ]
     }
 
@@ -376,7 +400,7 @@ def save_recommendation(state: RecommendationState) -> dict:
 def review_intent(state: RecommendationState) -> dict:
     review = review_request_intent(
         state["query"],
-        selected_clothing=state.get("selected_clothing_id") is not None,
+        selected_clothing=bool(state.get("selected_clothing_ids")),
         today=datetime.now(KST),
     )
     if not review.is_outfit_request:

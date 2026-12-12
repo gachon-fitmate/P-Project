@@ -1,11 +1,9 @@
-"""Import Original_Data/{Bottoms,Tops,Outers} images into Supabase.
+"""Import {Bottoms,Tops,Outers} image folders into Supabase Storage and the clothes table.
 
-Run from the project root: python -m database.insertion_supabase --help
+Run from the project root (the photos live in DataBase/Original_Data):
+python -m DataBase.Scripts.insertion_supabase --root DataBase/Original_Data --dry-run
+python -m DataBase.Scripts.insertion_supabase --root DataBase/Original_Data
 Uses a server-side admin key; never expose this importer as a public endpoint.
-
-Created user
-1111@1111.com
-123456
 """
 
 import argparse
@@ -30,7 +28,7 @@ FORMATS = {
     "WEBP": ("webp", "image/webp"),
 }
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-DEFAULT_ROOT = Path(__file__).resolve().parent / "Original_Data"
+DEFAULT_ROOT = PROJECT_ROOT / "DataBase" / "Original_Data"
 MAX_BYTES = 6 * 1024 * 1024
 
 

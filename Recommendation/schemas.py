@@ -24,6 +24,8 @@ MAX_RETRIES = 3
 _PREVIOUS_DESCRIPTION_MAX = 500
 # 추천에서 뺄 수 있는 옷의 최대 개수.
 MAX_EXCLUDED = 30
+# 기준으로 고를 수 있는 옷의 최대 개수. 상의·하의·외투 중 서로 다른 영역에서 한 벌씩.
+MAX_SELECTED = 2
 
 
 class RecommendationRequest(BaseModel):
@@ -34,20 +36,24 @@ class RecommendationRequest(BaseModel):
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
         | None
     ) = None
-    selected_clothing_id: UUID | None = None
+    # 사용자가 고른 기준 옷(최대 2벌). 영역이 겹치는지는 옷을 조회한 뒤 확인한다.
+    selected_clothing_ids: list[UUID] = Field(default_factory=list, max_length=MAX_SELECTED)
     # 같은 조건으로 이미 받아 본 추천들. 새 추천은 이 중 어느 것과도 완전히 같으면 안 된다.
     previous_attempts: list["PreviousAttempt"] = Field(default_factory=list, max_length=MAX_RETRIES)
     # 사용자가 '이 옷 빼기'로 고른 옷. 후보 검색에서 아예 제외한다.
     excluded_clothing_ids: list[UUID] = Field(default_factory=list, max_length=MAX_EXCLUDED)
+    # 앞 추천 응답의 context_id. 다시 받기(previous_attempts가 있을 때)에서만 쓰이며,
+    # 서버에 보관한 요청 검토·날씨·의도 분석 결과를 다시 쓰게 한다.
+    context_id: str | None = Field(default=None, max_length=64)
 
-    @field_validator("excluded_clothing_ids")
+    @field_validator("excluded_clothing_ids", "selected_clothing_ids")
     @classmethod
-    def _unique_excluded(cls, ids: list[UUID]) -> list[UUID]:
+    def _unique_ids(cls, ids: list[UUID]) -> list[UUID]:
         return list(dict.fromkeys(ids))
 
     @model_validator(mode="after")
     def _selected_not_excluded(self) -> "RecommendationRequest":
-        if self.selected_clothing_id in self.excluded_clothing_ids:
+        if set(self.selected_clothing_ids) & set(self.excluded_clothing_ids):
             raise ValueError("기준으로 고른 옷을 동시에 뺄 수는 없습니다.")
         return self
 
@@ -80,6 +86,8 @@ class RecommendationResponse(BaseModel):
     plan: "OutfitPlan | None" = None
     # 추천에 쓴 날씨(지역 이름, 예보 시점 포함). 화면의 날씨 카드에 표시한다.
     weather: WeatherInfo | None = None
+    # 서버에 보관한 앞 단계 결과의 열쇠. 화면이 "다른 코디 추천받기" 요청에 돌려보낸다.
+    context_id: str | None = None
 
 
 class RequestIntentReview(BaseModel):
@@ -168,7 +176,8 @@ class OutfitPlanInput(BaseModel):
     query: UserQuery
     weather: WeatherInfo
     intent: str | None = None
-    selected_clothing: dict[str, str] | None = None
+    # 사용자가 고른 기준 옷 목록(영역마다 최대 한 벌). 없으면 None.
+    selected_clothing: list[dict[str, str]] | None = None
     # 이미 받아 본 코디 조건(reason 제외). 새 조건은 이 중 어느 것과도 완전히 같으면 안 된다.
     previous_plans: list[dict] | None = None
     # 직전 응답이 이전 추천과 완전히 같아 다시 요청할 때 true.
