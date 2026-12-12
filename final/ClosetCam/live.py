@@ -25,7 +25,7 @@ if not HELD.exists():  # models/held.pt: this PC's own 26 (fine-tuned on its clo
     HELD = ROOT / "match" / "held.pt"
 VIEWS = ("front", "back", "side")
 SEE_EVERY = .1     # s between looked-at frames
-# ponytail: set on one 45 s video; check on the mounted camera
+# limit: set on one 45 s video; check on the mounted camera
 CONF = .35         # a held garment in one frame
 STRONG = .7        # ...and at least one frame as sure as this
 MIN_SEEN = 5       # frames
@@ -112,7 +112,7 @@ class Events:
             h, w = bgr.shape[:2]
             x0, y0, x1, y1 = int(b[0] * w), int(b[1] * h), int(np.ceil(b[2] * w)), int(np.ceil(b[3] * h))
             k.append((t, conf, b, bgr[y0:y1, x0:x1].copy()))
-            if len(k) > 300:  # ponytail: a garment in view for 30 s keeps only its first and last frames
+            if len(k) > 300:  # limit: a garment in view for 30 s keeps only its first and last frames
                 del k[10:110]
         return [m for k in done if (m := self.move(k))]
 
@@ -230,8 +230,8 @@ def registered(cid=None, bg="rembg"):
 
 
 def refresh(t, cid=None, bg="rembg"):
-    """the team DB's garments as they are now, before a move is compared (12-09: a garment registered on the tablet page
-    stayed unknown until live.py started again). Nothing changed: one REST call (db.pull fetches only new or changed photos);
+    """the team DB's garments as they are now, before a move is compared (so a garment registered on the tablet page
+    is known without starting live.py again). Nothing changed: one REST call (db.pull fetches only new or changed photos);
     a new garment's photos are embedded once (registered(), kept in doorcam/emb). Garments already known keep their in/out as
     the move log says (live.py writes it to the DB itself); a new one starts as the DB says. DB off or unreachable: the list
     as it was. -> (keys added, keys gone)"""
@@ -394,7 +394,7 @@ def is_person(b, faces):
     return b[2] - b[0] < .6 and any(sum(b[0] <= x <= b[2] and b[1] <= y <= b[3] for x, y in f) >= 2 for f in faces)
 
 
-SEEING = threading.Lock()  # ponytail: one frame at a time for every viewer of camweb.py; a GPU or a second process if it lags
+SEEING = threading.Lock()  # limit: one frame at a time for every viewer of camweb.py; a GPU or a second process if it lags
 
 
 def see(bgr, size, held=None):

@@ -203,7 +203,7 @@ def main():
                     for _ in range(4):  # what the camera held from before the door shut
                         read()
                     name = time.strftime("%Y%m%d-%H%M%S") + ".jpg"
-                    SNAPS.mkdir(parents=True, exist_ok=True)  # ponytail: one ~100 KB photo per closing, never deleted
+                    SNAPS.mkdir(parents=True, exist_ok=True)  # limit: one ~100 KB photo per closing, never deleted
                     f = read()
                     cv2.imwrite(str(SNAPS / name), f)
                     keep(f)
