@@ -169,12 +169,12 @@ export function App(){
    <button type="button" disabled={busy||pinned||Boolean(locked)} title={locked||undefined} aria-label={`${name} 넣기`} onClick={()=>pin(item)}>{pinned?'기준 옷':'이 옷 넣기'}</button></div>;
  };
  return <div className="app-shell">
-  <aside className="sidebar"><a className="brand" href="#" aria-disabled={busy||undefined} onClick={event=>{event.preventDefault();navigate('top');}}>W<span>WARDROBE<small>나의 일상, 나의 옷장</small></span></a>
+  <aside className="sidebar"><a className="brand" href="#" aria-disabled={busy||undefined} onClick={event=>{event.preventDefault();navigate('top');}} aria-label="Fitmate 홈">F<span>Fitmate<small>나의 일상, 나의 옷장</small></span></a>
    <div className="nav-label">내 옷장</div><nav aria-label="주 메뉴">{Object.entries(labels).map(([key,label])=><button key={key} disabled={busy} aria-current={view===key?'page':undefined} onClick={()=>navigate(key)}><span>{label}</span>{key!=='recommend'&&<small>{clothes.filter(item=>item.category===key).length}</small>}{key==='recommend'&&busy&&<small>진행 중</small>}</button>)}</nav>
    <div className="sidebar-note">{christmas?<>따뜻한 옷으로<br/>즐거운 연말 코디를.</>:<>가지고 있는 옷으로<br/>오늘의 새로운 조합을.</>}</div>
   </aside>
   {christmas&&<Snow/>}
-  <main><div className="topline">{christmas?'MERRY CHRISTMAS · MY WARDROBE':'MY PERSONAL WARDROBE'} <span>나만의 스타일 기록</span><button type="button" className="theme-toggle" aria-pressed={christmas} onClick={toggleTheme}>{christmas?'🎄 크리스마스 테마 끄기':'🎄 크리스마스 테마 켜기'}</button></div>
+  <main><div className="topline">{christmas?'MERRY CHRISTMAS · Fitmate':'Fitmate · MY PERSONAL WARDROBE'} <span>나만의 스타일 기록</span><button type="button" className="theme-toggle" aria-pressed={christmas} onClick={toggleTheme}>{christmas?'🎄 크리스마스 테마 끄기':'🎄 크리스마스 테마 켜기'}</button></div>
    <section hidden={view==='recommend'}>
     <header className="page-heading"><div><div className="eyebrow">COLLECTION</div><h1>{labels[view]}</h1><p>함께 입고 싶은 옷을 선택하고 코디를 추천받아 보세요.</p></div><button onClick={()=>setReload(n=>n+1)} disabled={loading||busy}>새로고침</button></header>
     {selected.length>0&&<div className="selection" role="group" aria-label="고른 옷"><span>고른 옷 {selected.length}/{MAX_SELECTED}</span>{selected.map(entry=><button type="button" key={entry.id} className="chip" disabled={busy} aria-label={`고른 옷에서 ${entry.name} 빼기`} onClick={()=>select(entry)}>{labels[entry.category]} · {entry.name} ✕</button>)}<button className="primary" disabled={busy} onClick={()=>navigate('recommend')}>이 옷으로 추천 받기</button><button disabled={busy} onClick={()=>select(null)}>선택 해제</button></div>}
