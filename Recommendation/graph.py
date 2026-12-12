@@ -8,6 +8,10 @@ recommend()는 노드마다 진행 상황을 보내며 그래프를 실행하고
 # │ START · 코디 추천 요청           │
 # └────────────────┬─────────────────┘
 #                  ▼
+# 다시 받기이고 보관한 앞 결과(context_cache, 30분)가 있으면
+#   review_intent · fetch_weather · analyze_intent를 건너뛰고
+#   (고른 옷이 있으면 load_selected_clothing을 거쳐) generate_outfit_plan으로 간다.
+#                  ▼
 # review_intent · 코디 추천 의도 검토, 날짜·시간대 추출
 #   아니오 → request_reentry · 재입력 안내 → END
 #   예 → 아래 추천 흐름
@@ -74,6 +78,7 @@ from langgraph.types import RetryPolicy
 from app_tracing import graph_config, langfuse, propagate_attributes
 
 from .errors import RecommendationError, RecommendationUnavailable
+from .schemas import RecommendationResponse
 
 _STEPS = (
     "fetch_weather",
@@ -136,6 +141,17 @@ def _retry_limit(exc: Exception) -> int:
     return 0
 
 
+def _route_start(state: Mapping[str, object]) -> Literal["review", "reuse_selected", "reuse"]:
+    """다시 받기에서 앞 결과를 다시 쓰면 요청 검토·날씨·의도 분석을 건너뛴다."""
+    if not state.get("reused_context"):
+        return "review"
+    return "reuse_selected" if state.get("selected_clothing_ids") else "reuse"
+
+
+def _route_after_selected(state: Mapping[str, object]) -> Literal["weather", "plan"]:
+    return "plan" if state.get("reused_context") else "weather"
+
+
 def _route_request(
     state: Mapping[str, object],
 ) -> Literal["selected_clothing", "text_only", "reenter"]:
@@ -183,8 +199,16 @@ def build_graph(
     graph = StateGraph(state_schema)
     add("review_intent")
     add("request_reentry")
-    graph.add_edge(START, "review_intent")
     add("load_selected_clothing")
+    graph.add_conditional_edges(
+        START,
+        _route_start,
+        {
+            "review": "review_intent",
+            "reuse_selected": "load_selected_clothing",
+            "reuse": "generate_outfit_plan",
+        },
+    )
     for step in _STEPS:
         add(step)
 
@@ -198,7 +222,11 @@ def build_graph(
         },
     )
     graph.add_edge("request_reentry", END)
-    graph.add_edge("load_selected_clothing", _STEPS[0])
+    graph.add_conditional_edges(
+        "load_selected_clothing",
+        _route_after_selected,
+        {"weather": _STEPS[0], "plan": "generate_outfit_plan"},
+    )
     for source, target in zip(_STEPS, _STEPS[1:]):
         graph.add_edge(source, target)
     graph.add_edge(_STEPS[-1], END)
@@ -216,15 +244,26 @@ def recommend(user, payload, on_progress=None):
         raise RecommendationUnavailable(
             "추천 그래프에 상태와 노드가 아직 연결되지 않았습니다."
         ) from None
+    from . import context_cache
     from .error_mapping import classify
     from .failure import attach_context
+
+    inputs = payload.model_dump(exclude={"context_id"})
+    key = context_cache.context_key(
+        user.id, payload.query, payload.location, payload.selected_clothing_ids
+    )
+    # 다시 받기(previous_attempts가 있음)이고 같은 조건으로 보관한 값이 있을 때만 다시 쓴다.
+    reused = context_cache.load(payload.context_id, key) if payload.previous_attempts else None
+    if reused is not None:
+        inputs.update(reused, reused_context=True)
 
     # Emit at the real node boundaries; no timer-based simulated progress.
     boundaries = {
         "review_intent": ("review", True, True),
         "fetch_weather": ("weather", True, True),
         "analyze_intent": ("plan", True, False),
-        "generate_outfit_plan": ("plan", False, True),
+        # 의도 분석을 건너뛰면 코디 생성 단계는 여기서 시작한다.
+        "generate_outfit_plan": ("plan", reused is not None, True),
         "retrieve_candidates": ("combine", True, False),
         "select_outfits": ("combine", False, False),
         "save_recommendation": ("combine", False, True),
@@ -270,6 +309,10 @@ def recommend(user, payload, on_progress=None):
         for name, node in recommendation_nodes.items()
     }
     graph = build_graph(RecommendationState, nodes)
+    if reused is not None:
+        # 건너뛴 단계는 앞 결과를 쓴다고 화면에 바로 알린다.
+        emit("review", "completed", reused=True)
+        emit("weather", "completed", reused=True)
     with propagate_attributes(user_id=str(user.id), tags=["recommendation"]):
         with langfuse.start_as_current_observation(
             name="recommend-outfits",
@@ -278,10 +321,7 @@ def recommend(user, payload, on_progress=None):
         ) as span:
             try:
                 result = graph.invoke(
-                    {
-                        "user_id": user.id,
-                        **payload.model_dump(),
-                    },
+                    {"user_id": user.id, **inputs},
                     config=graph_config(),
                 )
             except Exception as exc:
@@ -296,5 +336,23 @@ def recommend(user, payload, on_progress=None):
                 if error is exc:
                     raise
                 raise error from exc
-            span.update(output=result["response"].model_dump(mode="json"))
-            return result["response"]
+            response = result["response"]
+            if isinstance(response, RecommendationResponse) and "intent" in result:
+                # 다시 받기에서 쓸 앞 단계 결과를 보관한다. 다시 쓴 경우에는 같은 열쇠를 이어 쓴다.
+                context_id = (
+                    payload.context_id
+                    if reused is not None
+                    else context_cache.store(
+                        key,
+                        {
+                            "is_outfit_request": True,
+                            "day_offset": result.get("day_offset"),
+                            "time_of_day": result.get("time_of_day"),
+                            "weather": result["weather"],
+                            "intent": result["intent"],
+                        },
+                    )
+                )
+                response = response.model_copy(update={"context_id": context_id})
+            span.update(output=response.model_dump(mode="json"))
+            return response

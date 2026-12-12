@@ -1,11 +1,13 @@
 import React from 'react';
-import {afterEach,expect,test,vi} from 'vitest';
+import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {cleanup,render,screen,waitFor,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {App} from './main';
+import {App,THEME_KEY,initialChristmas} from './main';
 import {readOutfitResponse} from './api';
 
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+// 테스트는 날짜(12월이면 크리스마스 테마)에 따라 달라지지 않도록 기본 테마로 고정한다.
+beforeEach(()=>localStorage.setItem(THEME_KEY,'default'));
+afterEach(()=>{cleanup();vi.unstubAllGlobals();localStorage.clear();});
 const clothes=[{id:'top-1',name:'흰 셔츠',category:'top'},{id:'bottom-1',name:'검정 바지',category:'bottom'},{id:'outer-1',name:'울 코트',category:'outer'}];
 function mockFetch(outfit){
  const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes})}:outfit);
@@ -258,7 +260,7 @@ test('after retries run out, items can be excluded or kept for a fresh recommend
  expect(screen.queryByRole('group',{name:'빼기로 한 옷'})).toBeNull();
 });
 test('up to two clothes, one per category, and clicking again cancels',async()=>{
- const wardrobe=[...clothes,{id:'top-2',name:'회색 니트',category:'top'}];
+ const wardrobe=[...clothes,{id:'top-2',name:'회색 니트',category:'top',photo_url:'https://example.test/knit.jpg'}];
  const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes:wardrobe})}:{ok:true,json:async()=>({recommendation_id:'rec-1',reason:'출근',search_queries:{},outfits:[]})});
  vi.stubGlobal('fetch',fetch);
  const user=userEvent.setup();render(<App/>);
@@ -284,8 +286,22 @@ test('up to two clothes, one per category, and clicking again cancels',async()=>
  const body=JSON.parse(fetch.mock.calls.find(([url])=>url==='/api/outfit')[1].body);
  expect(body.selected_clothing_ids).toEqual(['top-2','bottom-1']);
  // 추천 화면에서 한 벌만 빼면 나머지는 그대로 남는다.
- await user.click(within(screen.getByRole('group',{name:'기준 옷'})).getByRole('button',{name:'고른 옷에서 회색 니트 빼기'}));
- expect(within(screen.getByRole('group',{name:'기준 옷'})).getByText('고른 옷 1/2')).toBeTruthy();
+ // 추천 화면에는 고른 옷이 사진으로 보이고, 사진을 누르면 선택이 취소되지만 사진은 흐리게 남는다.
+ const shelf=screen.getByRole('group',{name:'기준 옷'});
+ expect(within(shelf).getByAltText('회색 니트')).toBeTruthy();
+ await user.click(within(shelf).getByRole('button',{name:'기준 옷 회색 니트 선택 취소'}));
+ expect(within(shelf).getByText(/고른 옷 1\/2/)).toBeTruthy();
+ const cancelled=within(shelf).getByRole('button',{name:'기준 옷 회색 니트 다시 선택'});
+ expect(cancelled.getAttribute('aria-pressed')).toBe('false');
+ expect(within(cancelled).getByText('선택 취소됨')).toBeTruthy();
+ expect(within(cancelled).getByAltText('회색 니트')).toBeTruthy();
+ // 다시 누르면 다시 선택되고, 요청에도 다시 담긴다.
+ await user.click(cancelled);
+ expect(within(shelf).getByText(/고른 옷 2\/2/)).toBeTruthy();
+ expect(within(shelf).queryByText('선택 취소됨')).toBeNull();
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url==='/api/outfit')).toHaveLength(2));
+ expect(JSON.parse(fetch.mock.calls.filter(([url])=>url==='/api/outfit').at(-1)[1].body).selected_clothing_ids).toEqual(['top-2','bottom-1']);
 });
 // 다시 받기에서 새 코디가 없으면 팝업이 뜨고, 고른 선택지에 맞춰 처음 상태에서 새로 추천받는다.
 async function stuckAfterRetry(){
@@ -324,7 +340,7 @@ test('no new outfit on retry opens popup; close keeps screen, keep-one starts ov
  expect(last.query).toBe('출근 코디');
  // 처음 상태로 돌아가 다시 받기 횟수도 3회로 리셋된다.
  expect(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'})).toBeTruthy();
- expect(within(screen.getByRole('group',{name:'기준 옷'})).getByText('고른 옷 1/2')).toBeTruthy();
+ expect(within(screen.getByRole('group',{name:'기준 옷'})).getByText(/고른 옷 1\/2/)).toBeTruthy();
 });
 test('popup can hand everything to the agent or go back to edit the request',async()=>{
  const {user,outfitBodies}=await stuckAfterRetry();
@@ -343,4 +359,45 @@ test('edit request from popup focuses the request box without a new request',asy
  expect(document.activeElement).toBe(screen.getByLabelText('코디 요청'));
  expect(outfitBodies()).toHaveLength(2);
  expect(screen.getByLabelText('코디 요청').value).toBe('출근 코디');
+});
+test('retry sends the server context id, new requests do not',async()=>{
+ const plan={top:null,bottom:null,outer:null,reason:'출근'};
+ let n=0;
+ const fetch=vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes})}:(n+=1,{ok:true,json:async()=>({recommendation_id:`rec-${n}`,context_id:'ctx-1',reason:'출근',plan,search_queries:{},outfits:[{id:`o-${n}`,summary:`코디 ${n}`,items:[{...clothes[0],similarity:.9}]}]})}));
+ vi.stubGlobal('fetch',fetch);
+ const user=userEvent.setup();render(<App/>);
+ await screen.findByRole('button',{name:'흰 셔츠 선택'});
+ await user.click(screen.getByRole('button',{name:'추천 받기'}));
+ await user.type(screen.getByLabelText('코디 요청'),'출근 코디');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await screen.findByText('코디 1');
+ await user.click(screen.getByRole('button',{name:'다른 코디 추천받기 (3회 남음)'}));
+ await screen.findByText('코디 2');
+ await user.click(screen.getByRole('button',{name:'코디 제안 받기'}));
+ await screen.findByText('코디 3');
+ const bodies=fetch.mock.calls.filter(([url])=>url==='/api/outfit').map(([,init])=>JSON.parse(init.body));
+ expect(bodies.map(body=>body.context_id)).toEqual([undefined,'ctx-1',undefined]);
+});
+test('christmas theme turns on in December unless the user chose otherwise',()=>{
+ expect(initialChristmas(new Date(2026,11,1),null)).toBe(true);
+ expect(initialChristmas(new Date(2026,5,1),null)).toBe(false);
+ expect(initialChristmas(new Date(2026,11,1),'default')).toBe(false);
+ expect(initialChristmas(new Date(2026,5,1),'christmas')).toBe(true);
+});
+test('theme toggle switches the christmas theme and remembers the choice',async()=>{
+ mockFetch({ok:true,json:async()=>({})});
+ const user=userEvent.setup();render(<App/>);
+ expect(document.body.classList.contains('theme-christmas')).toBe(false);
+ await user.click(screen.getByRole('button',{name:'🎄 크리스마스 테마 켜기'}));
+ expect(document.body.classList.contains('theme-christmas')).toBe(true);
+ expect(localStorage.getItem(THEME_KEY)).toBe('christmas');
+ expect(screen.getByRole('heading',{name:'크리스마스엔 무엇을 입을까요?',hidden:true})).toBeTruthy();
+ // 눈은 화면 읽기 프로그램에 읽히지 않는 장식이다.
+ expect(document.querySelector('.snow').getAttribute('aria-hidden')).toBe('true');
+ // 기능 버튼 이름은 테마와 상관없이 같다.
+ expect(screen.getByRole('button',{name:'추천 받기'})).toBeTruthy();
+ await user.click(screen.getByRole('button',{name:'🎄 크리스마스 테마 끄기'}));
+ expect(document.body.classList.contains('theme-christmas')).toBe(false);
+ expect(localStorage.getItem(THEME_KEY)).toBe('default');
+ expect(document.querySelector('.snow')).toBeNull();
 });
