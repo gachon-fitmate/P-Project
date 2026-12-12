@@ -401,3 +401,10 @@ test('theme toggle switches the christmas theme and remembers the choice',async(
  expect(localStorage.getItem(THEME_KEY)).toBe('default');
  expect(document.querySelector('.snow')).toBeNull();
 });
+test('service is shown as Fitmate',async()=>{
+ mockFetch({ok:true,json:async()=>({})});
+ render(<App/>);
+ const home=screen.getByRole('link',{name:'Fitmate 홈'});
+ expect(home.textContent).toContain('Fitmate');
+ expect(screen.getByText(/Fitmate · MY PERSONAL WARDROBE/)).toBeTruthy();
+});
