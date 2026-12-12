@@ -161,6 +161,7 @@ jobs:
           ALERT_SMTP_USERNAME: ${{ secrets.ALERT_SMTP_USERNAME }}
           ALERT_SMTP_PASSWORD: ${{ secrets.ALERT_SMTP_PASSWORD }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
         run: |
           set -euo pipefail
           umask 077
@@ -180,6 +181,7 @@ jobs:
               "LANGSMITH_AGENT_ID", "LANGSMITH_ENDPOINT",
               "PUBLIC_HOST", "PUBLIC_ORIGIN", "PROD_PORT",
               "ALERT_SMTP_USERNAME", "ALERT_SMTP_PASSWORD", "ALERT_EMAIL_TO",
+              "KAKAO_REST_API_KEY",
           ]
           required = [
               "SUPABASE_URL", "SUPABASE_KEY", "IMPORT_USER_ID", "OPENAI_API_KEY",
