@@ -42,6 +42,9 @@ class RecommendationRequest(BaseModel):
     previous_attempts: list["PreviousAttempt"] = Field(default_factory=list, max_length=MAX_RETRIES)
     # 사용자가 '이 옷 빼기'로 고른 옷. 후보 검색에서 아예 제외한다.
     excluded_clothing_ids: list[UUID] = Field(default_factory=list, max_length=MAX_EXCLUDED)
+    # 앞 추천 응답의 context_id. 다시 받기(previous_attempts가 있을 때)에서만 쓰이며,
+    # 서버에 보관한 요청 검토·날씨·의도 분석 결과를 다시 쓰게 한다.
+    context_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("excluded_clothing_ids", "selected_clothing_ids")
     @classmethod
@@ -83,6 +86,8 @@ class RecommendationResponse(BaseModel):
     plan: "OutfitPlan | None" = None
     # 추천에 쓴 날씨(지역 이름, 예보 시점 포함). 화면의 날씨 카드에 표시한다.
     weather: WeatherInfo | None = None
+    # 서버에 보관한 앞 단계 결과의 열쇠. 화면이 "다른 코디 추천받기" 요청에 돌려보낸다.
+    context_id: str | None = None
 
 
 class RequestIntentReview(BaseModel):
