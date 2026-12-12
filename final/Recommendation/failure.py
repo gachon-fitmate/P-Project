@@ -37,7 +37,7 @@ class FailureReport:
 
     @property
     def fingerprint(self) -> str:
-        """같은 오류를 묶는 기준: 실패 단계 + 오류 종류 + 서비스."""
+        """같은 오류를 묶는 기준: 요청 경로 + 실패 단계 + 오류 종류 + 서비스."""
         return f"{self.endpoint}|{self.node}|{self.error_type}|{self.service}"
 
     def as_dict(self) -> dict:

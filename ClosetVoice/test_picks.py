@@ -18,7 +18,7 @@ from Recommendation.weather import WeatherLookupError
 
 
 class PicksTests(unittest.TestCase):
-    def run_picks(self, is_outfit=True, weather="맑음", index=None):
+    def run_picks(self, is_outfit=True, weather="맑음", index=None, **request):
         events, user = [], SimpleNamespace(id=uuid4())
         with (
             patch("ClosetVoice.picks.review_request_intent") as review,
@@ -27,7 +27,7 @@ class PicksTests(unittest.TestCase):
             patch("ClosetVoice.picks.index_new", side_effect=index) as self.index,
         ):
             review.return_value.is_outfit_request = is_outfit
-            result = recommend(user, RecommendationRequest(query="출근 코디"), events.append)
+            result = recommend(user, RecommendationRequest(query="출근 코디", **request), events.append)
         return result, events, generate, user
 
     def test_three_per_category_for_this_user(self):
@@ -40,6 +40,13 @@ class PicksTests(unittest.TestCase):
             [(e["stage"], e["status"]) for e in events],
             [(s, d) for s in ("review", "weather", "plan") for d in ("running", "completed")],
         )
+
+    def test_the_first_chosen_clothing_is_the_base(self):
+        first, second = uuid4(), uuid4()
+        _, _, generate, _ = self.run_picks(selected_clothing_ids=[first, second])
+        self.assertEqual(generate.call_args.kwargs["selected_clothing_id"], first)
+        _, _, generate, _ = self.run_picks()
+        self.assertIsNone(generate.call_args.kwargs["selected_clothing_id"])
 
     def test_new_clothes_are_indexed_first_and_a_failure_does_not_stop_the_recommendation(self):
         _, _, _, user = self.run_picks()
