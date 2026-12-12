@@ -10,7 +10,7 @@ foreach ($f in '.env', 'private\site_key.txt', '.venv\Scripts\python.exe', '.ven
 $cert = 'ClosetVoice\web\node_modules\.vite\basic-ssl\_cert.pem'  # 처음 켤 때 생긴 인증서. npm ci 를 하면 지워지므로 따로 둔다
 if ((Test-Path $cert) -and -not (Test-Path private\site_cert.pem)) { Copy-Item $cert private\site_cert.pem }
 $env:PYTHONUTF8 = '1'
-if (-not $env:LANGFUSE_TRACING_ENABLED) { $env:LANGFUSE_TRACING_ENABLED = 'false' }
+if (-not $env:LANGFUSE_TRACING_ENABLED) { $env:LANGFUSE_TRACING_ENABLED = 'true' }  # .env 에 Langfuse 키가 없으면 기록하지 않는다 (app_tracing.py)
 # NVIDIA 그래픽카드가 있으면 감지 모델도 거기서 돌린다. 없으면 OpenVINO(인텔 내장 그래픽이나 CPU)
 .venv_cam\Scripts\python.exe -c "import sys, torch; sys.exit(not torch.cuda.is_available())"
 if ($LASTEXITCODE -eq 0) { $env:FITMATE_OV = '0' }

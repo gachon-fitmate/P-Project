@@ -32,6 +32,13 @@ def test_clothes():
     assert c(None, 12) == [] and 3 not in c.known
 
 
+def test_look():
+    k = ie.Look(5)
+    assert not k(True, 0)                                   # shut from the start: no look
+    assert k(False, 1) and k(True, 2) and k(True, 6.9) and not k(True, 7) and not k(True, 20)  # 5 s on after it shut
+    assert k(False, 21) and k(True, 22) and k(False, 24) and k(True, 25) and k(True, 29.9) and not k(True, 30)  # reopened: anew
+
+
 def test_snap():
     s = ie.Snap(3)
     assert not s(True, 0) and not s(True, 2.9) and s(True, 3) and not s(True, 9)  # shut (or at start): once, 3 s later
@@ -59,5 +66,6 @@ def test_once():
 if __name__ == "__main__":
     test_once()
     test_clothes()
+    test_look()
     test_snap()
     print("ok")

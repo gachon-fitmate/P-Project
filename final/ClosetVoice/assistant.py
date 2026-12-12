@@ -133,8 +133,13 @@ def title(row):
     return " ".join(w for w in words if w)
 
 
+def slot_name(slot):
+    """사용자에게 말하는 칸 이름. 기록(LED·내부 카메라·DB)의 칸 번호와 반대라서 8번이 1번, 7번이 2번이다(화면도 같다)"""
+    return f"{9 - int(slot)}번 칸"
+
+
 def describe(number, row):
-    where = f"{row['storage_location']}번 칸" if row.get("storage_location") else "옷장 밖"
+    where = slot_name(row["storage_location"]) if row.get("storage_location") else "옷장 밖"
     details = (row.get("description") or "")[:160]
     return f"{number}. [{CATEGORIES.get(row['category'])}] {title(row)} / {where} / {details}"
 
@@ -154,7 +159,7 @@ def physical(rows, hub, mine):
     inside = [row for row in rows if row.get("storage_location")]
     strangers = hub.get("strangers", [])
     used = {row["storage_location"] for row in inside} | {str(slot) for slot in strangers}
-    free = [str(slot) for slot in range(1, 9) if str(slot) not in used]
+    free = [slot_name(slot).removesuffix("번 칸") for slot in range(8, 0, -1) if str(slot) not in used]
     facts = [
         f"[실제 옷장] 등록된 옷 {len(rows)}벌 중 {len(inside)}벌이 걸려 있다. "
         f"1~8번 칸 중 빈 칸: {', '.join(free) or '없음'}"
@@ -166,7 +171,7 @@ def physical(rows, hub, mine):
             "find, pick, recommend 에는 쓰지 않는다. 문 상태와 드나든 기록은 이 앱에서 알 수 없다."
         )
         facts += [
-            f"- [{CATEGORIES.get(row['category'])}] {title(row)} / {row['storage_location']}번 칸"
+            f"- [{CATEGORIES.get(row['category'])}] {title(row)} / {slot_name(row['storage_location'])}"
             for row in inside
         ]
         return facts

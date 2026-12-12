@@ -14,6 +14,10 @@ export const fetchDemo=()=>hub('demo').then(data=>data.photos||[],()=>[]);
 export const demoMove=move=>hub('demo',move);
 /** 보관함의 옷이 실은 이미 등록된 이 옷이라고 알린다. 저장되면 true */
 export const sayKnown=(garment,id)=>hub('known',{garment,id}).then(()=>true,()=>false);
+/** 화면과 음성에 쓰는 칸 이름. 옷장 기록(LED·내부 카메라·DB)의 칸 번호와 반대라서 8번이 1번, 7번이 2번이다 */
+export const slotName=slot=>`${9-Number(slot)}번 칸`;
+/** 보관함에서만 뺀다(옷이 아닌 것을 잡았거나 같은 옷이 두 번). 빠졌으면 true */
+export const dismiss=garment=>hub('dismiss',{garment}).then(()=>true,()=>false);
 /** 보관함의 옷과 닮은 등록된 옷, 가장 닮은 것부터 */
 export const alikeOf=(item,clothes)=>(item?.alike||[]).map(id=>clothes.find(known=>known.id===id)).filter(Boolean);
 /** 옷장 문이 열렸는지('open'·'closed'). 파이가 연결돼 있지 않으면 null */
@@ -27,14 +31,14 @@ const Seen=({item})=>item.crop&&<img src={`/hub/unregistered/${item.garment}/pho
 
 /** 메일함처럼 쌓아 두고 사용자가 원할 때 답한다: 문 카메라 사진을 보고 이미 등록된 옷이면 고르고, 아니면 등록한다.
  *  옷이 나가거나 답하면 목록에서 저절로 빠진다. open: 등록된 옷 중에 고르는 중인 옷(U1) */
-export function Inbox({strangers,clothes,titleOf,open,onOpen,onKnown,onRegister,busy,onOut}){
+export function Inbox({strangers,clothes,titleOf,open,onOpen,onKnown,onRegister,busy,onOut,onDismiss}){
  if(!strangers)return <p role="alert">확인할 옷을 지금 불러올 수 없습니다.</p>;
  if(!strangers.length)return <div className="empty">확인할 옷이 없습니다.</div>;
  return <ol className="inbox">{strangers.map((item,index)=>{
   const alike=alikeOf(item,clothes),rest=clothes.filter(known=>!alike.includes(known));
   const choices=(list,numbered)=><div className="choices">{list.map((known,at)=><button key={known.id} onClick={()=>onKnown(item,known)}>{known.photo_url&&<img src={known.photo_url} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span>{numbered&&`${at+1}번 `}{titleOf(known)}</span></button>)}</div>;
-  return <li key={item.garment}><Seen item={item}/>
-   <div><h3>{index+1}번. 이미 등록된 옷인가요?{item.demo&&<span className="demo-tag">시연</span>}</h3><div className="detail">{[kindOf(item),timeOf(item.since),item.slot?`${item.slot}번 칸`:'칸 확인 안 됨'].filter(Boolean).join(' · ')}</div></div>
+  return <li key={item.garment}>{onDismiss&&<button className="dismiss" aria-label={`${index+1}번 옷 목록에서 빼기`} title="목록에서 빼기" onClick={()=>onDismiss(item.garment)}>✕</button>}<Seen item={item}/>
+   <div><h3>{index+1}번. 이미 등록된 옷인가요?{item.demo&&<span className="demo-tag">시연</span>}</h3><div className="detail">{[kindOf(item),timeOf(item.since),item.slot?slotName(item.slot):'칸 확인 안 됨'].filter(Boolean).join(' · ')}</div></div>
    {open!==item.garment?<div className="answers"><button onClick={()=>onOpen(item.garment)}>네, 등록된 옷</button><button className="primary" onClick={()=>onRegister(item.garment)}>아니요, 등록하기</button>{item.demo&&<button disabled={busy} onClick={()=>onOut(item.garment)}>옷장에서 꺼내기</button>}</div>
    :<div className="picker"><strong>어느 옷인가요?</strong>{alike.length>0&&choices(alike,true)}{rest.length>0&&<details open={!alike.length}><summary>다른 등록된 옷 {rest.length}벌</summary>{choices(rest)}</details>}<button className="primary" onClick={()=>onRegister(item.garment)}>여기에 없어요, 등록하기</button></div>}
   </li>;})}</ol>;
@@ -45,11 +49,13 @@ export function DemoDoor({steps,busy,onIn}){
   <div className="answers"><button className="primary" disabled={busy} onClick={()=>onIn(false)}>미등록 옷 넣기</button><button disabled={busy} onClick={()=>onIn(true)}>확인필요 옷 넣기</button></div>
   {steps.length>0&&<ol aria-live="polite">{steps.map((step,index)=><li key={index}><time>{step.at}</time>{step.text}</li>)}</ol>}</section>;
 }
-/** 1~8번 칸에 지금 걸린 옷. storage_location 이 칸 번호인 등록된 옷과, 내부 카메라가 짝지은 미등록 옷 */
+/** 1~8번 칸에 지금 걸린 옷. storage_location 이 칸 번호인 등록된 옷과, 내부 카메라가 짝지은 미등록 옷.
+ *  기록의 8번 칸부터 놓아서, 화면에는 1번 칸부터 차례로 보인다(slotName) */
+const RAIL=[8,7,6,5,4,3,2,1];
 export function ClosetMap({clothes,strangers,titleOf,onCheck}){
- return <ol className="rail">{[1,2,3,4,5,6,7,8].map(slot=>{
+ return <ol className="rail">{RAIL.map(slot=>{
   const items=clothes.filter(item=>item.storage_location===String(slot)),unknown=strangers?.filter(item=>item.slot===slot)||[];
-  return <li key={slot} data-empty={!items.length&&!unknown.length}><span className="slot">{slot}번 칸</span>
+  return <li key={slot} data-empty={!items.length&&!unknown.length}><span className="slot">{slotName(slot)}</span>
    {items.map(item=><React.Fragment key={item.id}>{item.photo_url&&<img src={item.photo_url} alt="" referrerPolicy="no-referrer"/>}<strong>{titleOf(item)}</strong></React.Fragment>)}
    {unknown.map(item=><React.Fragment key={item.garment}><Seen item={item}/><strong>{kindOf(item)}</strong><button onClick={onCheck}>확인하기</button></React.Fragment>)}
    {!items.length&&!unknown.length&&<em>비어 있음</em>}</li>;})}</ol>;

@@ -22,7 +22,7 @@ export default defineConfig(({mode})=>{
     configure(proxy){proxy.on('proxyReq',(proxyReq,req)=>{
      if(ours(req))proxyReq.setHeader('Origin',API);
     });}},
-   '^/ws(/led)?(\\?|$)':{target:HUB,ws:true,bypass},
+   '^/ws(/led|/closet)?(\\?|$)':{target:HUB,ws:true,bypass}, // /ws/closet: 옷장이 바뀌면 화면에 알림(hub.py)
    '/hub':{target:HUB},
    '^/register$':{target:HUB,rewrite:()=>'/'},
   }},test:{environment:'jsdom'}};

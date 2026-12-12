@@ -44,10 +44,10 @@ def main():
     done, gone = pr.settle(float("inf"))
     hms = lambda t: time.strftime("%H:%M:%S", time.localtime(t))  # noqa: E731
     for m, h in sorted(done, key=lambda x: x[0]["end"]):
-        side = f"{h['slot']}번 칸 · {h['state']} ({h['t'] - m['end']:+.0f}초)" if h else "짝 없음"
+        side = f"{9 - h['slot']}번 칸 · {h['state']} ({h['t'] - m['end']:+.0f}초)" if h else "짝 없음"
         print(f"{hms(m['end'])} {'입고' if m['action'] == 'in' else '출고'} · {m['item']}  ->  {side}")
     for h in gone:
-        print(f"{hms(h['t'])} 옷걸이만: {h['slot']}번 칸 {SAY[h['dir']]} · {h['state']} (문 카메라 판정 없음)")
+        print(f"{hms(h['t'])} 옷걸이만: {9 - h['slot']}번 칸 {SAY[h['dir']]} · {h['state']} (문 카메라 판정 없음)")
     print(f"문 카메라 {len(done)}건, 짝 {sum(h is not None for _, h in done)}건, 옷걸이만 {len(gone)}건")
 
 

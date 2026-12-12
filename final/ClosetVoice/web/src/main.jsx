@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {readOutfitResponse} from './api';
 import {useVoice} from './useVoice';
 import {quick} from './voice';
-import {alikeOf,ClosetMap,DemoDoor,demoMove,fetchDemo,fetchStrangers,Inbox,lightUp,Register,sayKnown,startRegistering} from './service';
+import {alikeOf,ClosetMap,DemoDoor,demoMove,dismiss,fetchDemo,fetchStrangers,Inbox,lightUp,Register,sayKnown,slotName,startRegistering} from './service';
 import {Standby,useStandby} from './standby';
 import './style.css';
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
@@ -21,7 +21,7 @@ const MAX_SELECTED=2; // 기준으로 고를 수 있는 옷 수 (서버의 MAX_S
 const progressStatus=event=>event.status==='running'&&event.retry?'retrying':event.status==='completed'&&event.reused?'reused':event.status;
 const inOrder=items=>[...items].sort((a,b)=>categories.indexOf(a.category)-categories.indexOf(b.category));
 // storage_location: 칸 번호면 옷장 안, 비어 있으면 옷장 밖
-const placeOf=location=>location?`${location}번 칸`:'옷장 밖';
+const placeOf=location=>location?slotName(location):'옷장 밖';
 // DB 이름은 top-06 같은 코드라서 화면과 음성에는 '베이지 스웨터'처럼 부른다. 분석 전이라 색·종류가 없으면 '상의'
 const titleOf=item=>item.clothing_type?[item.color,item.clothing_type].filter(Boolean).join(' '):/^(top|bottom|outer)-/.test(item.name||'')?labels[item.category]:item.name||'이름 없는 옷';
 const topic=word=>word+((word.charCodeAt(word.length-1)-0xAC00)%28>0?'은':'는');
@@ -32,7 +32,7 @@ function Weather({weather}){ // 추천에 쓴 날씨. 요청에 날짜·시간�
  return <section className="weather" aria-label="날씨"><span className="eyebrow">날씨 · {weather.location_name||'국내'} · {when}</span>
   <p><strong>{degrees(weather.temperature_c)}</strong>{weather.feels_like_c!=null&&<span> · 체감 {degrees(weather.feels_like_c)}</span>}{weather.conditions&&<span> · {weather.conditions}</span>}</p></section>;
 }
-const whereIs=item=>`${topic(titleOf(item))} ${item.storage_location?`${item.storage_location}번 칸에 있어요.`:'옷장 밖에 있어요.'}`;
+const whereIs=item=>`${topic(titleOf(item))} ${item.storage_location?`${slotName(item.storage_location)}에 있어요.`:'옷장 밖에 있어요.'}`;
 async function fetchClothes(signal){const response=await fetch('/api/clothes',{signal});const data=await response.json();if(!response.ok)throw new Error(data.error||'옷장을 불러오지 못했습니다.');return data.clothes;}
 function Photo({item}){
  const [failed,setFailed]=useState(false);
@@ -118,7 +118,7 @@ export function App(){
    const alike=clothes.filter(item=>item.category===category).sort((a,b)=>(b.color||'').includes(color)-(a.color||'').includes(color)).slice(0,3);
    tellStep('문 카메라: 옷이 들어갔습니다. 등록된 옷들과 비교합니다.');await pause();
    tellStep(unsure?`판정: 확인필요. ${titleOf(alike[0])}와 비슷하지만 확실하지 않습니다.`:'판정: 미등록. 닮은 등록된 옷이 없습니다.');await pause();
-   tellStep(slot?`안쪽 카메라: ${slot}번 칸에 옷이 걸렸습니다.`:'안쪽 카메라: 빈 칸이 없어 칸은 모릅니다.');await pause();
+   tellStep(slot?`안쪽 카메라: ${slotName(slot)}에 옷이 걸렸습니다.`:'안쪽 카메라: 빈 칸이 없어 칸은 모릅니다.');await pause();
    const {garment}=await demoMove({photo,unsure,slot,alike:unsure?alike.map(item=>item.id):[]});
    setStrangers(await fetchStrangers());tellStep(`확인할 옷에 쌓였습니다(${garment}). 팝업 없이 메뉴의 숫자만 올라갑니다.`);
   }catch{tellStep('시연 옷을 넣지 못했습니다.');}finally{setMoving(false);}
@@ -141,12 +141,28 @@ export function App(){
  async function settle(item,known){
   const done=await sayKnown(item.garment,known.id),list=await fetchStrangers();
   setStrangers(list);setOpen(null);setAsked(null);
-  if(done&&item.demo)tellStep(`사용자: 이미 등록된 ${titleOf(known)}. 진짜 옷이라면 문 카메라 기록과 DB 위치${item.slot?`(${item.slot}번 칸)`:''}가 이 옷으로 바뀝니다. 시연이라 DB 는 그대로입니다.`);
+  if(done&&item.demo)tellStep(`사용자: 이미 등록된 ${titleOf(known)}. 진짜 옷이라면 문 카메라 기록과 DB 위치${item.slot?`(${slotName(item.slot)})`:''}가 이 옷으로 바뀝니다. 시연이라 DB 는 그대로입니다.`);
   const text=done?`${titleOf(known)}, 이미 등록된 옷으로 바로잡을게요.`:'바로잡지 못했어요. 옷이 나갔는지 확인해 주세요.';
   setNote(text);return text+(done&&list?.length?` ${askKnown(list)}`:'');
  }
+ /** 보관함에서 뺀다. 문 카메라 기록과 DB 는 그대로 */
+ async function drop(garment){
+  const done=await dismiss(garment);
+  if(open===garment)setOpen(null);
+  if(asked===garment)setAsked(null);
+  setNote(done?'':'목록에서 빼지 못했어요. 옷이 이미 나갔을 수 있어요.');
+  setStrangers(await fetchStrangers());
+ }
  /** 옷장 칸 화면의 내용을 새로 받는다. 문 카메라가 기록한 입출고가 여기로 들어온다 */
  async function refreshCloset(){const [data,unknown]=await Promise.all([fetchClothes(),fetchStrangers()]);setClothes(data);setStrangers(unknown);return {data,unknown};}
+ // 문 카메라가 입출고·칸을 DB 에 쓰면 허브가 웹소켓으로 바로 알린다(/ws/closet). 기록과 DB 쓰기 순서가 경우마다 달라
+ // 2초 뒤 한 번 더 받는다. 끊기면 3초 뒤 다시 붙는다. 이 컴포넌트의 location 은 날씨 지역이라 주소는 window.location 으로 본다.
+ // 붙지 못해도 화면은 그대로(10초마다 다시 받기가 있다)
+ useEffect(()=>{let socket,again,done=false;const timers=[];
+  const open=()=>{try{socket=new WebSocket(`${window.location.protocol==='https:'?'wss':'ws'}://${window.location.host}/ws/closet`);}catch{again=setTimeout(open,3000);return;}
+   socket.onmessage=event=>{if(event.data!=='changed')return;const look=()=>refreshCloset().then(()=>setLoadError(''),()=>{});look();timers.push(setTimeout(look,2000));};
+   socket.onclose=()=>{if(!done)again=setTimeout(open,3000);};};
+  open();return ()=>{done=true;clearTimeout(again);timers.forEach(clearTimeout);socket?.close();};},[]);
  useEffect(()=>{if(view!=='closet')return;const look=()=>refreshCloset().then(()=>setLoadError(''),error=>setLoadError(error.message));look();const timer=setInterval(look,10000);return ()=>clearInterval(timer);},[view]);
  const isSelected=item=>selected.some(entry=>entry.id===item.id);
  // 고를 수 없는 이유. 이미 고른 옷은 다시 눌러 취소할 수 있어 막지 않는다
@@ -290,7 +306,7 @@ export function App(){
  // 최근 대화. "더 따뜻한 걸로"처럼 이어지는 말을 알아듣게 GPT 에 함께 보낸다. 5분 쉬면 새 대화다
  const talks=useRef({at:0,turns:[]});
  function onScreen(){ // GPT 에 알려 줄 지금 화면
-  const inbox=strangers?.map((item,index)=>`${index+1}번 ${item.result} ${item.slot?`${item.slot}번 칸`:'칸 모름'}`).join(', ');
+  const inbox=strangers?.map((item,index)=>`${index+1}번 ${item.result} ${item.slot?slotName(item.slot):'칸 모름'}`).join(', ');
   return `[확인할 옷] ${inbox||'없음'}`+(outfits.length?`\n[추천 중] ${outfits.map((outfit,index)=>`${index+1}번 코디 ${outfitTitle(outfit)}${chosen===index?'(고름)':''}`).join(' / ')} (다른 코디 ${remaining}회 남음)`:'');
  }
  /** 옷장 비서: 뜻이 뻔한 짧은 말은 바로 하고, 나머지는 GPT 가 이해한 대로 한다. GPT 가 안 되면 아는 명령만이라도 한다 */
@@ -327,7 +343,7 @@ export function App(){
    <div className="sidebar-note">{locked?<>옷을 등록하는 중입니다.<br/>저장이 끝나면 다른 메뉴로 갈 수 있어요.</>:<>가지고 있는 옷으로<br/>오늘의 새로운 조합을.</>}</div>
   </aside>
   <main><div className="topline">MY PERSONAL WARDROBE <span>나만의 스타일 기록</span></div>
-   {view==='inbox'&&<section><header className="page-heading"><div><div className="eyebrow">INBOX</div><h1>확인할 옷</h1><p>문 카메라가 알아보지 못한 옷이 여기에 쌓입니다. 원할 때 답해 주세요. 옷이 나가면 목록에서 빠집니다.</p></div></header>{demo.length>0&&<DemoDoor steps={steps} busy={moving} onIn={demoIn}/>}{note&&<p role="status">{note}</p>}<Inbox busy={moving} onOut={demoOut} strangers={strangers} clothes={clothes} titleOf={titleOf} open={open} onOpen={garment=>openKnown(strangers.find(item=>item.garment===garment))} onKnown={settle} onRegister={openRegister}/></section>}
+   {view==='inbox'&&<section><header className="page-heading"><div><div className="eyebrow">INBOX</div><h1>확인할 옷</h1><p>문 카메라가 알아보지 못한 옷이 여기에 쌓입니다. 원할 때 답해 주세요. 옷이 나가면 목록에서 빠집니다.</p></div></header>{demo.length>0&&<DemoDoor steps={steps} busy={moving} onIn={demoIn}/>}{note&&<p role="status">{note}</p>}<Inbox busy={moving} onOut={demoOut} strangers={strangers} clothes={clothes} titleOf={titleOf} open={open} onOpen={garment=>openKnown(strangers.find(item=>item.garment===garment))} onKnown={settle} onRegister={openRegister} onDismiss={drop}/></section>}
    {view==='register'&&<Register key={target||'new'} target={target} onGuide={voice.tell} control={register} onLock={lockTo} onFinish={()=>{lockTo(false);navigate(target?'inbox':'recommend');}}/>}
    {view==='closet'&&<section><header className="page-heading"><div><div className="eyebrow">CLOSET</div><h1>옷장 칸</h1><p>옷이 드나들면 10초 안에 바뀝니다.</p></div></header>{loadError&&<p role="alert">{loadError}</p>}<ClosetMap clothes={clothes} strangers={strangers} titleOf={titleOf} onCheck={()=>navigate('inbox')}/></section>}
    <section hidden={!categories.includes(view)}>

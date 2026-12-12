@@ -102,10 +102,35 @@ test('demo: a garment goes in step by step, piles up, leaves, and is settled',as
  const see=text=>screen.findByText(text,{},{timeout:5000});
  await user.click(await screen.findByRole('button',{name:'미등록 옷 넣기'}));
  await see(/판정: 미등록/);expect(screen.getByText('확인할 옷이 없습니다.')).toBeTruthy();
- await see(/2번 칸에 옷이 걸렸습니다/);await see(/쌓였습니다\(D1\)/);
+ await see(/7번 칸에 옷이 걸렸습니다/);await see(/쌓였습니다\(D1\)/);
  await user.click(await screen.findByRole('button',{name:'확인필요 옷 넣기'}));await see(/빨간 조끼와 비슷하지만/);await see(/쌓였습니다\(D2\)/);
  expect(moves.slice(0,2)).toEqual([{photo:'outer_레드',unsure:false,slot:2,alike:[]},{photo:'outer_레드',unsure:true,slot:3,alike:['v','c']}]);
  await user.click(screen.getAllByRole('button',{name:'옷장에서 꺼내기'})[1]);await see(/D1 은 목록에서 빠졌고/);
  await user.click(screen.getByRole('button',{name:'네, 등록된 옷'}));await user.click(screen.getByRole('button',{name:'1번 빨간 조끼'}));
  await see(/시연이라 DB 는 그대로입니다/);expect(screen.getByText('확인할 옷이 없습니다.')).toBeTruthy();
 },20000);
+
+test('a card in the inbox can be taken off the list, and only that one',async()=>{
+ let box=[{garment:'U2',result:'미등록',slot:null,since:'2026-12-12T19:22:00',crop:false,alike:[]},{garment:'U1',result:'미등록',slot:2,since:'2026-12-12T19:21:00',crop:false,alike:[]}];const sent=[];
+ vi.stubGlobal('fetch',async(url,init)=>{
+  const body=init?.body&&JSON.parse(init.body);let data={};
+  if(url==='/api/clothes')data={clothes:[]};
+  if(url==='/hub/unregistered')data={clothes:box};
+  if(url==='/hub/dismiss'){sent.push(body);box=box.filter(item=>item.garment!==body.garment);data={ok:true};}
+  return {ok:true,json:async()=>data};
+ });
+ const user=userEvent.setup();render(<App/>);
+ await user.click(await screen.findByRole('button',{name:/확인할 옷/}));
+ await user.click(await screen.findByRole('button',{name:'1번 옷 목록에서 빼기'}));
+ await waitFor(()=>expect(screen.queryByText(/19:22에 들어옴/)).toBeNull());
+ expect(sent).toEqual([{garment:'U2'}]);
+ expect(screen.getByText(/19:21에 들어옴/)).toBeTruthy();
+});
+
+test('the closet map and every message name the slots the other way round: record 8 is 1, record 1 is 8',async()=>{
+ vi.stubGlobal('fetch',async url=>({ok:true,json:async()=>url==='/api/clothes'?{clothes:[]}:url==='/hub/unregistered'?{clothes:[]}:{}}));
+ const user=userEvent.setup();render(<App/>);
+ await user.click(await screen.findByRole('button',{name:/옷장 칸/}));
+ const slots=(await screen.findAllByText(/^\d번 칸$/)).map(el=>el.textContent);
+ expect(slots).toEqual(['1번 칸','2번 칸','3번 칸','4번 칸','5번 칸','6번 칸','7번 칸','8번 칸']);
+});

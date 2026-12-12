@@ -81,20 +81,20 @@ test('wake → move the closet → follow-up recommendation, with the mic off wh
  await says(listed);await until('듣고 있어요');
  expect(JSON.parse(fetch.mock.calls.find(([url])=>url==='/api/outfit')[1].body).query).toBe('내일 출근할 때 입을 옷 추천해줘');
  await hear('3번');await says('코디는 2번까지 있어요.');await until('듣고 있어요');
- await hear('1번으로 할게');await says('흰 셔츠는 3번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
+ await hear('1번으로 할게');await says('흰 셔츠는 6번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
  expect(screen.getByRole('region',{name:'오늘의 코디'})).toBeTruthy();
- await hear('2번으로 바꿔줘');await says('회색 맨투맨은 5번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');
+ await hear('2번으로 바꿔줘');await says('회색 맨투맨은 4번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');
  expect(fetch.mock.calls.filter(([url])=>url==='/hub/led').map(([,init])=>JSON.parse(init.body).slots)).toEqual([[3],[5]]);
  await until('듣고 있어요');await hear('등록 안 된 옷 있어?');
  await says('확인할 옷이 2벌 있어요. 1번 옷은 이미 등록된 옷인가요? 등록된 옷이야, 또는 새 옷이야라고 말씀해 주세요.');
- expect(screen.getByText('등록 안 된 옷 · 12월 10일 22:05에 들어옴 · 4번 칸')).toBeTruthy();
+ expect(screen.getByText('등록 안 된 옷 · 12월 10일 22:05에 들어옴 · 5번 칸')).toBeTruthy();
  expect(screen.getAllByAltText('문 카메라가 본 모습')[0].getAttribute('src')).toBe('/hub/unregistered/U2/photo');
  await until('듣고 있어요');await hear('응');await says('어느 옷인가요? 1번 회색 맨투맨, 2번 흰 셔츠. 없으면 없어라고 말씀해 주세요.');
  await until('듣고 있어요');await hear('3번');await says('그 번호의 옷이 없어요. 화면에서 골라 주세요.');
  await until('듣고 있어요');await hear('1번');await says('회색 맨투맨, 이미 등록된 옷으로 바로잡을게요. 1번 옷은 이미 등록된 옷인가요? 등록된 옷이야, 또는 새 옷이야라고 말씀해 주세요.');
  expect(JSON.parse(fetch.mock.calls.findLast(([url])=>url==='/hub/known')[1].body)).toEqual({garment:'U2',id:'t2'});
  await until('듣고 있어요');await hear('옷장 보여줘');await says('옷장에 등록된 옷이 2벌 있어요. 확인할 옷도 1벌 있어요.');
- expect(screen.getByText('4번 칸').parentElement.textContent).toContain('등록 안 된 옷');
+ expect(screen.getByText('5번 칸').parentElement.textContent).toContain('등록 안 된 옷');
  await until('듣고 있어요');await hear('3번 등록해줘');await says('그 옷이 없어요. 확인할 옷 보여줘라고 말씀해 주세요.');
  await until('듣고 있어요');await hear('확인할 옷 보여줘');await says('확인할 옷이 1벌 있어요. 1번 옷은 이미 등록된 옷인가요? 등록된 옷이야, 또는 새 옷이야라고 말씀해 주세요.');
  await until('듣고 있어요');await hear('아니');await says('그 옷을 옷장에서 꺼내고 문을 닫은 뒤, 시작이라고 말씀해 주세요.');
@@ -124,13 +124,13 @@ test('like Siri: the assistant understands free speech, remembers the talk, acts
  await until('"헤이 핏메이트"라고 불러 주세요');
  const before=spoken.length;await hear('헤이 핏메이트');await until('듣고 있어요');expect(spoken.length).toBe(before); // 부르면 말없이 바로 듣는다
  await hear('내일 많이 추울까');await says('내일 아침은 2도라 꽤 추워요.');await until('듣고 있어요');
- await hear('흰 셔츠랑 검정 바지 좀 찾아 줄래');await says('흰 셔츠는 3번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
+ await hear('흰 셔츠랑 검정 바지 좀 찾아 줄래');await says('흰 셔츠는 6번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
  expect(asked[1].messages.map(turn=>turn.role)).toEqual(['user','assistant','user']);   // 앞 대화를 함께 보낸다
  await hear('면접인데 편한 걸로 부탁해');await waitFor(()=>expect(spoken).toContain('면접 코디를 찾아볼게요.'));
  await says(listed);await until('듣고 있어요');
  const sent=()=>fetch.mock.calls.filter(([url])=>url==='/api/outfit').map(([,init])=>JSON.parse(init.body));
  expect(sent()[0].query).toBe('내일 면접에 입을 편한 코디 추천해 줘');
- await hear('맨투맨 있는 걸로 할게');await says('회색 맨투맨은 5번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
+ await hear('맨투맨 있는 걸로 할게');await says('회색 맨투맨은 4번 칸에 있어요. 검정 바지는 옷장 밖에 있어요. 그 칸에 불을 켰어요.');await until('듣고 있어요');
  expect(asked[3].screen).toContain('[추천 중] 1번 코디 흰 셔츠 + 검정 바지 / 2번 코디 회색 맨투맨 + 검정 바지 (다른 코디 3회 남음)');
  await hear('다른 거 없어?');await waitFor(()=>expect(spoken).toContain('다른 코디를 찾아볼게요.'));await says(listed);await until('듣고 있어요');
  expect(sent()[1].previous_attempts).toEqual([{plan,outfits:[['t','b'],['t2','b']]}]);   // 같은 조건, 앞서 받은 코디와 함께
@@ -163,8 +163,8 @@ test('realtime: calling opens it, speech before it connects is kept, requests go
  expect(spoken).toEqual([]);expect(ears.on).toBe(false);expect(ears.track.enabled).toBe(true);
  await peer.emit({type:'session.output_transcript.delta',delta:'내일 아침은 '});await peer.emit({type:'session.output_transcript.delta',delta:'2도예요.'});await screen.findByText('내일 아침은 2도예요.');
  await peer.hear('흰 셔츠 어디 있어',"d1");await screen.findByText('흰 셔츠 어디 있어');
- await waitFor(()=>expect(peer.said('d1')).toEqual(['흰 셔츠는 3번 칸에 있어요. 그 칸에 불을 켰어요.']));
- await peer.emit({type:'session.output_transcript.delta',delta:'흰 셔츠는 3번 칸에 있어요.'});await screen.findByText('흰 셔츠는 3번 칸에 있어요.'); // 앞 대답에 이어 붙지 않는다
+ await waitFor(()=>expect(peer.said('d1')).toEqual(['흰 셔츠는 6번 칸에 있어요. 그 칸에 불을 켰어요.']));
+ await peer.emit({type:'session.output_transcript.delta',delta:'흰 셔츠는 6번 칸에 있어요.'});await screen.findByText('흰 셔츠는 6번 칸에 있어요.'); // 앞 대답에 이어 붙지 않는다
  await peer.hear('상의 1번','d2');await waitFor(()=>expect(peer.said('d2')[0]).toContain('먼저 코디를 추천받아'));   // 뻔한 말은 GPT 없이
  await peer.hear('그만','d3');await waitFor(()=>expect(peer.said('d3')).toEqual(['네, 필요하면 불러 주세요.']));
  await waitFor(()=>expect(peer.got.at(-1).type).toBe('session.close'),{timeout:5000});

@@ -11,7 +11,7 @@ and wakes at the next movement; the log says every 10 min how long it has been o
 second goes out: viewers keep their connection, and live.py sees the garment gone and closes its last move.
 GET /incam?key=...&after=<unix time>: the inside camera's hanger events since then (incam_events.py via run_all.sh, its
 log) with this Pi's clock now, so live.py pairs them with its moves on its own clock (pair.py).
-GET /incam/snap?key=...&name=<an event's "photo">: that photo of the rail, taken 3 s after the door shut (jpg).
+GET /incam/snap?key=...&name=<an event's "photo">: that photo of the rail, taken SNAP s (incam_events.py, 7) after the door shut (jpg).
 GET /incam/now?key=...: the inside camera's newest frame (incam_events.py keeps it, ~2 a second while the door is open),
 X-Taken: when (unix time), for a person to watch. GET /incam/look?key=...: what the hanger models saw in the frame last
 looked at (~2 a second while the door is open: slots, hook boxes, each slot's status; incam_events.judged).
@@ -19,8 +19,10 @@ ws://<pi>:8091/live?key=... (--ws-port): all of that for a person watching, push
 viewer that dials again when Wi-Fi drops, instead of an MJPEG <img> that just stops): binary b"D"+JPEG (the door, at most
 WS_FPS a second), b"I"+float64 when taken+JPEG (the inside camera), text the inside models' last look (JSON), and text
 {"door": "open"/"closed"} at the start and on every change (the switch, as this file goes by it).
-&only=door: those door lines alone (ClosetLight/: the phone on the closet ceiling that lights it while the door is open),
-"closed" as soon as the switch settles (~0.2 s), not after the --tail the pictures go on for."""
+&only=door: those door lines alone (ClosetLight/: the phone on the closet ceiling that lights it while the door is open).
+"closed" only once the switch has stayed shut LIGHT_OFF s, so the inside camera's photo after the door shuts
+(incam_events.py SNAP) is taken with the light on; opened again before that, the light never goes off.
+&only=door&now=1: the switch as it settles (~0.2 s), for the server PC (hub.py: the tablet's door warnings)."""
 import argparse
 import json
 import re
@@ -50,6 +52,7 @@ BLACK = cv2.imencode(".jpg", np.zeros((540, LONG, 3), np.uint8))[1].tobytes()  #
 OPEN_SAY = 600  # s: "the door has been open N min" this often
 LOST = 5.  # s without a frame: the camera is gone (17:07 12-09 both were unplugged and came back as other numbers)
 WS_FPS = 15  # door frames a second to a watching person (live.py takes the full /stream): half the Wi-Fi
+LIGHT_OFF = 8.  # s the ceiling light stays on after the door shuts (the inside photo is taken at 7 s)
 
 
 class Gate:
@@ -262,14 +265,20 @@ def push(grab, key, port, now=INCAM_NOW, fps=WS_FPS):
         if not secrets.compare_digest(q.get("key", [""])[0], key):
             return await ws.close(1008, "key")
         only_door = q.get("only") == ["door"]  # ClosetLight app: the door alone, no pictures over its Wi-Fi
+        at_once = q.get("now") == ["1"]  # hub.py: no LIGHT_OFF wait
         who = ws.remote_address[0]
         print(f"{time.strftime('%H:%M:%S')} 실시간 보기 시작(ws): {who}", flush=True)
-        n, sent, im, lm, door = None, 0., None, None, None
+        n, sent, im, lm, door, shut_at = None, 0., None, None, None, None
         try:
             while True:
                 d = grab.state and ("closed" if grab.state == "closed" else "open")
-                if only_door and switch() is not None:  # the light: as soon as the switch settles, not --tail s later
-                    d = "closed" if switch() else "open"
+                if only_door and switch() is not None:  # the switch itself, not the --tail the pictures go on for
+                    if not switch():
+                        d, shut_at = "open", None
+                    else:
+                        if shut_at is None:  # shut before this viewer heard "open": closed already, no wait
+                            shut_at = time.monotonic() - (0 if door == "open" else LIGHT_OFF)
+                        d = "closed" if at_once or time.monotonic() - shut_at >= LIGHT_OFF else "open"
                 if d and d != door:
                     door = d
                     await ws.send(json.dumps({"door": d}))

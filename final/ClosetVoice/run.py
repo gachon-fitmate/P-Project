@@ -75,7 +75,7 @@ def main():
     }
     if a.pi:
         pi = urlsplit(a.pi)  # 문 스위치는 같은 파이의 8091 (pi_stream.py)
-        hub["PI_DOOR"] = f"ws://{pi.hostname}:8091/live?{pi.query}&only=door"
+        hub["PI_DOOR"] = f"ws://{pi.hostname}:8091/live?{pi.query}&only=door&now=1"
         live = [a.hub_python, "live.py", "--url", a.pi, "--side", "right", "--no-window"]
         jobs["문 카메라"] = (
             live,

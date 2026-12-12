@@ -26,7 +26,8 @@ import numpy as np
 INCAM = Path(__file__).resolve().parent / "incam"
 EMPTY, LOADED = "empty_hanger", "with_clothes"  # incam/hanger_runtime.py's states (imported there only in main: tests run without it)
 CHECK, SURE = 1., 3  # s between looks at the hangers in place; looks in a row a new state must hold
-SNAP = 3.  # s after the door shuts (jy_incam's README: 3)
+SNAP = 7.  # s after the door shuts: settled in the dark, and the ceiling light is still on (pi_stream.py LIGHT_OFF 8 s)
+LOOK_ON = 5.  # s the hanger models go on looking after the door shuts: a hanger hung as the door closed is still caught
 # every frame as fast as the detector went (256 ms, ~1.6 cores) took ~160 % CPU of the Pi 5 with the door open (12-05).
 # A hanger must stay 2 s (arrival_seconds) and hold its state 3 looks (state_confirm_frames): 2 a second settles it in ~2 s
 FPS = 2.
@@ -81,6 +82,27 @@ class Snap:
         if self.at is not None and now >= self.at:
             self.at = None
             return True
+        return False
+
+
+class Look:
+    """whether the hanger models look: the door open, or shut less than LOOK_ON s ago. __call__(shut, now) -> look now.
+    Shut from the start (not opened yet): no look"""
+
+    def __init__(self, after=LOOK_ON):
+        self.after, self.since, self.opened = after, None, False
+
+    def __call__(self, shut, now):
+        if not shut:
+            self.since, self.opened = None, True
+            return True
+        if not self.opened:
+            return False
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.after:
+            return True
+        self.opened = False
         return False
 
 
@@ -174,7 +196,7 @@ def main():
         clothes = Clothes(watcher)  # kept across door cycles: with the door shut nothing on the rail changes
         with open_door_reader(s.door, s.folder) as door, hanger_pi.open_camera(s.camera) as read:
             print("옷장 홈 1~8번 감시를 시작합니다 (옷걸이 걸림·빠짐, 옷 걸림·빠짐, 시각 포함).", file=sys.stderr, flush=True)
-            was_open, snap = False, Snap()
+            was_open, snap, look = False, Snap(), Look()
             while not stop.is_set():
                 shut = not door()
                 if snap(shut, time.monotonic()):  # also once at the start with the door shut: where the run begins
@@ -186,7 +208,7 @@ def main():
                     cv2.imwrite(str(SNAPS / name), f)
                     keep(f)
                     say(time.time(), None, "snap", None, photo=name)
-                if shut:
+                if not look(shut, time.monotonic()):
                     was_open = False
                     stop.wait(.1)
                     continue
@@ -195,12 +217,12 @@ def main():
                     watcher.reset()
                 # a.fps looks a second, not as fast as the CPU goes; in between the camera is still read (~10 a second,
                 # for a person watching /incam/now, and its queue never holds old frames for the next look)
-                while time.monotonic() < due and not stop.is_set() and door():
+                while time.monotonic() < due and not stop.is_set() and look(not door(), time.monotonic()):
                     keep(read())
                     stop.wait(.1)
                 if stop.is_set():
                     break
-                if not door():
+                if not look(not door(), time.monotonic()):
                     continue
                 due = time.monotonic() + 1 / a.fps
                 frame = read()

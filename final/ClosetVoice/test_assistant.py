@@ -62,7 +62,7 @@ class AssistantTests(unittest.TestCase):
             (result["action"], result["clothes"]), ("find", ["a"])
         )  # 없는 번호는 버린다
         for fact in (
-            "1. [상의] 베이지 폴로셔츠 / 3번 칸",
+            "1. [상의] 베이지 폴로셔츠 / 6번 칸",  # 기록의 3번 칸: 사용자에게는 반대 번호
             "2. [외투] 외투 / 옷장 밖",
             "지금 3도(체감 -1도) 맑음",
         ):
@@ -79,14 +79,14 @@ class AssistantTests(unittest.TestCase):
         mine = "\n".join(assistant.physical(ROWS, hub, True))
         for fact in (
             "2벌 중 1벌이 걸려 있다",
-            "빈 칸: 2, 4, 5, 6, 7, 8",
+            "빈 칸: 1, 2, 3, 4, 5, 7",  # 기록의 빈 칸 2, 4~8
             "등록되지 않은 옷 2벌",
             "문: 열림 / LED: 연결됨",
             "12-11 18:05 외투 나감, 12-11 18:01 미등록 옷 들어옴",
         ):
             self.assertIn(fact, mine)
         other = "\n".join(assistant.physical(ROWS, hub, False))
-        self.assertIn("- [상의] 베이지 폴로셔츠 / 3번 칸", other)
+        self.assertIn("- [상의] 베이지 폴로셔츠 / 6번 칸", other)
         self.assertEqual(
             assistant.title({"category": "bottom", "attributes": {"clothing_type": "기타"}}), "하의"
         )
