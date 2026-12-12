@@ -72,14 +72,16 @@ def test_only_door():
     asyncio.run(main())
 
 
-def test_light_off_at_once():
-    """the light app hears "closed" when the switch settles; a person watching only when the pictures stop (tail)"""
+def test_light_stays_on_after_shut():
+    """the light app hears "closed" LIGHT_OFF s after the switch settles (the inside photo is taken in the light), the
+    server PC (&now=1) at once, a person watching when the pictures stop (tail); opened again in time, the light stays on"""
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
         port = so.getsockname()[1]
     shut = {"v": False}
     door = pi_stream.Door(lambda: shut["v"], debounce=.2, tail=1.)
     grab = SimpleNamespace(state=None, n=0, jpg=None, gate=pi_stream.Gate(door))
+    pi_stream.LIGHT_OFF = 2.
 
     async def main():
         from websockets.asyncio.client import connect
@@ -90,24 +92,35 @@ def test_light_off_at_once():
                 await asyncio.sleep(1 / 30)
         cam = asyncio.create_task(camera())
         url = f"ws://127.0.0.1:{port}/live?key=k"
-        async with connect(url + "&only=door") as light, connect(url) as person:
-            for ws in (light, person):
+        async with connect(url + "&only=door") as light, connect(url + "&only=door&now=1") as hub, connect(url) as person:
+            for ws in (light, hub, person):
                 assert await asyncio.wait_for(ws.recv(), 2) == '{"door": "open"}'
 
             async def till(ws, want):
                 t = time.monotonic()
-                assert await asyncio.wait_for(ws.recv(), 3) == want
+                assert await asyncio.wait_for(ws.recv(), 4) == want
                 return time.monotonic() - t
             shut["v"] = True
-            a, b = await asyncio.gather(till(light, '{"door": "closed"}'), till(person, '{"door": "closed"}'))
-            assert a < .6 and b > 1, (a, b)
+            a, b, c = await asyncio.gather(*(till(ws, '{"door": "closed"}') for ws in (light, hub, person)))
+            assert 1.9 < a < 2.8 and b < .6 and 1 < c < 1.8, (a, b, c)
             shut["v"] = False
-            a, b = await asyncio.gather(till(light, '{"door": "open"}'), till(person, '{"door": "open"}'))
-            assert a < .6 and b < .6, (a, b)
-            shut["v"] = True  # shut and opened again within the tail: the light goes off and on, the pictures never stopped
-            assert await asyncio.wait_for(light.recv(), 2) == '{"door": "closed"}'
+            a, b, c = await asyncio.gather(*(till(ws, '{"door": "open"}') for ws in (light, hub, person)))
+            assert a < .6 and b < .6 and c < .6, (a, b, c)
+            shut["v"] = True  # shut and opened again within LIGHT_OFF: the light never goes off, the server PC hears both
+            assert await asyncio.wait_for(hub.recv(), 2) == '{"door": "closed"}'
             shut["v"] = False
-            assert await asyncio.wait_for(light.recv(), 2) == '{"door": "open"}'
+            assert await asyncio.wait_for(hub.recv(), 2) == '{"door": "open"}'
+            try:
+                got = await asyncio.wait_for(light.recv(), 2.5)
+            except asyncio.TimeoutError:
+                got = None
+            assert got is None, got
+        async with connect(url + "&only=door") as late:  # a new light, then shut: "closed" LIGHT_OFF s later
+            shut["v"] = True
+            assert await asyncio.wait_for(late.recv(), 2) == '{"door": "open"}'
+            assert await asyncio.wait_for(late.recv(), 4) == '{"door": "closed"}'
+        async with connect(url + "&only=door") as later:  # came while shut: "closed" at once, no light
+            assert await asyncio.wait_for(later.recv(), 1) == '{"door": "closed"}'
         cam.cancel()
     pi_stream.push(grab, "k", port, now=Path(tempfile.mkdtemp()) / "now.jpg")
     time.sleep(.5)
@@ -137,6 +150,6 @@ def test_no_camera():
 if __name__ == "__main__":
     test_gate()
     test_only_door()
-    test_light_off_at_once()
+    test_light_stays_on_after_shut()
     test_no_camera()
     print("ok")

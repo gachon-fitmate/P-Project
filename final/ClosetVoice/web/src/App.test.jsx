@@ -40,7 +40,7 @@ test('sidebar filters categories and carries selected clothing into a full-outfi
  expect(screen.queryByRole('region',{name:'오늘의 코디'})).toBeNull();
  await user.click(within(first).getByRole('button',{name:'이 코디로 할게요'}));
  const outfit=await screen.findByRole('region',{name:'오늘의 코디'});
- expect(await within(outfit).findByText('3번 칸')).toBeTruthy();   // 직접 고른 상의
+ expect(await within(outfit).findByText('6번 칸')).toBeTruthy();   // 직접 고른 상의(기록의 3번 칸)
  expect(within(outfit).getByText('옷장 밖')).toBeTruthy();          // storage_location 이 null 인 하의
  await user.click(screen.getByRole('button',{name:'상의 1'}));
  await user.click(screen.getByRole('button',{name:'추천 받기'}));
@@ -136,3 +136,14 @@ test('registering: the menu is locked while saving, and finishing goes to recomm
  expect(screen.getByRole('heading',{name:'오늘은 무엇을 입을까요?'})).toBeTruthy();
  expect(screen.getByRole('button',{name:/추천 받기/}).disabled).toBe(false);
 },15000);
+test('the closet changing (/ws/closet) moves a garment to its new slot without reloading',async()=>{
+ let sources=[];vi.stubGlobal('WebSocket',class{constructor(url){this.url=url;sources.push(this);}close(){}});
+ let now=structuredClone(clothes);
+ vi.stubGlobal('fetch',vi.fn(async url=>url==='/api/clothes'?{ok:true,json:async()=>({clothes:now})}:{ok:true,json:async()=>({clothes:[]})}));
+ render(<App/>);
+ await screen.findByText('6번 칸');                                            // 기록 3 = 화면 6번
+ expect(sources.map(source=>source.url)).toEqual([`ws://${window.location.host}/ws/closet`]); // 이 사이트의 주소로(https 면 wss)
+ now=now.map(item=>item.id==='top-1'?{...item,storage_location:'8'}:item);    // 문 카메라가 칸을 바꿨다
+ sources[0].onmessage({data:'changed'});
+ await screen.findByText('1번 칸');expect(screen.queryByText('6번 칸')).toBeNull();
+});

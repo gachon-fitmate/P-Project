@@ -292,7 +292,7 @@ def late(t, sure, maybe):
         e = next(e for e in t.moves()[::-1] if e["item"] == key)
         slot = slot_of(t.out, item) if e["action"] == "in" else None
         print(f"정정: {item} → {key} ({p:.2f}, 나중에 등록된 옷) · {'입고' if e['action'] == 'in' else '출고'}"
-              + (f" · {slot}번 칸" if slot else ""), flush=True)
+              + (f" · {9 - int(slot)}번 칸" if slot else ""), flush=True)
         cols = []
         if db.on():
             try:
@@ -553,7 +553,7 @@ def paired(out, real=lambda item: item, last=lambda item: None):
                 m = {**m, "item": real(m["item"]), "kind": REGISTERED}
             ref = m["end"] if m["action"] == "in" else m["start"]
             if h:
-                print(f"짝: {word[m['action']]} · {m['item']} ↔ {h['slot']}번 칸 ({h['t'] - ref:+.0f}초)", flush=True)
+                print(f"짝: {word[m['action']]} · {m['item']} ↔ {9 - h['slot']}번 칸 ({h['t'] - ref:+.0f}초)", flush=True)
             else:
                 print(f"짝 없음: {word[m['action']]} · {m['item']} ({'옷이 걸린' if m['action'] == 'in' else '옷이 빠진'} 칸 없음)", flush=True)
             v = {"time": stamp(ref), "action": m["action"], "result": m.get("kind"), "garment": m["item"], "crop": m["crop"],
@@ -569,7 +569,7 @@ def paired(out, real=lambda item: item, last=lambda item: None):
             log({**v, "time": stamp(time.time()), "type": "칸", "move_time": v["time"], "db_id": db.ids().get(m["item"]),
                  "crop": served(out, m["crop"])})
         for h in gone:
-            print(f"옷걸이만: {h['slot']}번 칸 {pair.SAY[h['dir']]} {time.strftime('%H:%M:%S', time.localtime(h['t']))}"
+            print(f"옷걸이만: {9 - h['slot']}번 칸 {pair.SAY[h['dir']]} {time.strftime('%H:%M:%S', time.localtime(h['t']))}"
                   f" ({h['state']}, 문 카메라 판정 없음)", flush=True)
             log({"time": stamp(time.time()), "type": "칸", "move_time": None, "action": "in" if h["dir"] in ("in", "on") else "out",
                  "result": None, "garment": None, "db_id": None, "crop": None, "slot": h["slot"], "hanger_time": stamp(h["t"]),

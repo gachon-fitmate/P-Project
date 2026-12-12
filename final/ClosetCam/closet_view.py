@@ -36,10 +36,10 @@ def save_slots(boxes):
         return "1~8번 박스가 모두 있어야 합니다"
     for i, (x1, y1, x2, y2) in boxes.items():  # as hanger_runtime.parse_slots checks
         if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1):
-            return f"{i}번 박스가 잘못됐습니다"
+            return f"{9 - i}번 박스가 잘못됐습니다"
         for j, (a1, b1, a2, b2) in boxes.items():
             if i < j and max(x1, a1) < min(x2, a2) and max(y1, b1) < min(y2, b2):
-                return f"{i}번과 {j}번 박스가 겹칩니다"
+                return f"{9 - j}번과 {9 - i}번 박스가 겹칩니다"
     r = ssh(f"cat {SLOTS_PI}")
     if r.returncode:
         return "파이의 칸 파일을 읽지 못했습니다: " + r.stderr.decode("utf-8", "replace")[-200:]
@@ -132,6 +132,7 @@ button.on{background:#2563eb;color:#fff;border-color:#2563eb} button.main{backgr
 </main>
 <script>
 const SAY={with_clothes:"옷",empty_hanger:"빈 옷걸이",unknown:"?",null:"없음"};
+const N=slot=>9-slot;  // the slot's name as people see it: 1 on the closet's left (the camera's right); records keep slot_id
 const hm=t=>new Date(t).toLocaleTimeString("ko-KR",{hour12:false});
 const $=id=>document.getElementById(id);
 function words(st){ let m; if(!st) return "-";
@@ -149,7 +150,7 @@ function drawLook(){
   for(const s of look.slots){ const [x1,y1,x2,y2]=s.bounds, busy=/Hook |Checking/.test(s.status||"");
     g.setLineDash([5,4]); g.strokeStyle=busy?"#3b82f6":s.holds==="with_clothes"?"#22c55e":s.holds==="empty_hanger"?"#eab308":"#ffffffaa";
     g.strokeRect(x1*W,y1*H,(x2-x1)*W,(y2-y1)*H); g.setLineDash([]);
-    g.fillStyle=g.strokeStyle; g.fillText(String(s.slot),x1*W+3,y1*H+14); }
+    g.fillStyle=g.strokeStyle; g.fillText(String(N(s.slot)),x1*W+3,y1*H+14); }
   g.lineWidth=2.5; g.strokeStyle="#f97316";
   for(const [x1,y1,x2,y2] of look.hooks) g.strokeRect(x1*W,y1*H,(x2-x1)*W,(y2-y1)*H);
 }
@@ -164,7 +165,7 @@ function insideShow(){
   const live=look && Date.now()/1000-look.t<3, busy=live && (look.slots||[]).filter(s=>/Hook |Checking/.test(s.status||""));
   const shut=doorState==="closed";
   $("inbadge").textContent= shut?"판정 중지 (문 닫힘)": !doorState?"연결 중": !live?"판정 중 · 모델 준비 중":
-    busy.length? "판정 중 · "+busy.map(s=>`${s.slot}번 ${words(s.status)}`).join(" · ") : `판정 중 · 고리 ${(look.hooks||[]).length}개`;
+    busy.length? "판정 중 · "+busy.map(s=>`${N(s.slot)}번${words(s.status)}`).join(" · ") : `판정 중 · 고리 ${(look.hooks||[]).length}개`;
   $("inbadge").className="badge"+(shut||!doorState?"":busy.length?" judge":" see");
 }
 (function live(){
@@ -220,18 +221,18 @@ async function tick(){
     const fl=lastSlot&&lastSlot.slot===i&&Date.now()/1000-lastSlot.t<15?" flash":"";
     if(live){ const x=look.slots.find(s=>s.slot===i)||{}, busy=/Hook |Checking/.test(x.status||"");
       const cls=busy?"busy":x.holds==="with_clothes"?"clothes":x.holds==="empty_hanger"?"empty":x.status==="No hook"?"none":"";
-      return `<div class="slot ${cls}${fl}"><b>${i}</b>${x.holds&&!busy?SAY[x.holds]:words(x.status)}${x.holds&&busy?`<small>(${SAY[x.holds]})</small>`:""}</div>`; }
+      return `<div class="slot ${cls}${fl}"><b>${N(i)}</b>${x.holds&&!busy?SAY[x.holds]:words(x.status)}${x.holds&&busy?`<small>(${SAY[x.holds]})</small>`:""}</div>`; }
     const v=st[i]; const cls=v==="with_clothes"?"clothes":v==="empty_hanger"?"empty":"none";
-    return `<div class="slot ${cls}${fl}"><b>${i}</b>${v===undefined?"-":SAY[v]??v}</div>`}).join("");
+    return `<div class="slot ${cls}${fl}"><b>${N(i)}</b>${v===undefined?"-":SAY[v]??v}</div>`}).join("");
   // snap photo
   const sn=[...s.incam].reverse().find(e=>e.dir==="snap");
   if(sn && sn.photo!==lastSnap){ lastSnap=sn.photo; $("snapimg").innerHTML=`<img src="/snap?name=${encodeURIComponent(sn.photo)}">`; $("snapt").textContent=hm(sn.t*1000); }
   // log
   $("log").innerHTML=[...s.events].reverse().map(e=>{
-    if(e.type==="칸 전체") return `<div class="ev"><span class="t">${hm(e.time)}</span><span>내부 사진으로 8칸 판정: ${e.slots.map(x=>x.slot_id+"="+(SAY[x.state]??(x.state==="no_hook_detected"?"없음":x.state))).join(", ")}</span></div>`;
-    if(e.type==="칸") return `<div class="ev"><span class="t">${hm(e.time)}</span><span>짝짓기: ${e.action==="in"?"입고":"출고"} → <b>${e.slot??"칸 모름"}번 칸</b> ${e.garment?("· "+e.garment):""} <small>${e.result??"문 카메라 판정 없음"}</small></span></div>`;
+    if(e.type==="칸 전체") return `<div class="ev"><span class="t">${hm(e.time)}</span><span>내부 사진으로 8칸 판정: ${e.slots.map(x=>N(x.slot_id)+"="+(SAY[x.state]??(x.state==="no_hook_detected"?"없음":x.state))).join(", ")}</span></div>`;
+    if(e.type==="칸") return `<div class="ev"><span class="t">${hm(e.time)}</span><span>짝짓기: ${e.action==="in"?"입고":"출고"} → <b>${e.slot?N(e.slot)+"번 칸":"칸 모름"}</b> ${e.garment?("· "+e.garment):""} <small>${e.result??"문 카메라 판정 없음"}</small></span></div>`;
     if(e.type==="정정") return `<div class="ev">${e.crop?`<img src="/file?path=${encodeURIComponent(e.crop)}">`:"<img>"}<div><span class="t">${hm(e.time)}</span>
-      <b>정정</b> ${e.was} → ${e.result==="등록"?`<b>${e.garment}</b> <small>p=${(+e.p).toFixed(2)} · ${e.action==="in"?"입고":"출고"}${e.slot?" · "+e.slot+"번 칸":""}</small>`:`<small>후보: ${(e.candidates||[]).join(", ")}</small>`}
+      <b>정정</b> ${e.was} → ${e.result==="등록"?`<b>${e.garment}</b> <small>p=${(+e.p).toFixed(2)} · ${e.action==="in"?"입고":"출고"}${e.slot?" · "+N(e.slot)+"번 칸":""}</small>`:`<small>후보: ${(e.candidates||[]).join(", ")}</small>`}
       <br><small>나중에 등록된 옷과 다시 비교</small></div></div>`;
     const r=e.result||""; return `<div class="ev">${e.crop?`<img src="/file?path=${encodeURIComponent(e.crop)}">`:"<img>"}<div><span class="t">${hm(e.time)}</span>
       <b>${e.action==="in"?"입고":e.action==="out"?"출고":e.action}</b> <span class="tag ${r.replace(/\s/g,"")}">${r}</span> ${e.garment??""} ${e.p!=null?`<small>p=${(+e.p).toFixed(2)}</small>`:""}
@@ -241,7 +242,7 @@ setInterval(tick,700); tick();
 // drawing the 8 slot boxes again on the inside camera's picture
 let cal=null;
 async function calFrame(){ if(!insideBytes) throw 0; cal.img=await createImageBitmap(new Blob([insideBytes],{type:"image/jpeg"})); cal.hooks=look?look.hooks:[]; }
-function calButtons(){ $("calbtns").innerHTML="칸: "+[1,2,3,4,5,6,7,8].map(i=>`<button class="${i===cal.cur?"on":""}" data-i="${i}">${i}${cal.boxes[i]?"":" ?"}</button>`).join("")
+function calButtons(){ $("calbtns").innerHTML="칸: "+[1,2,3,4,5,6,7,8].map(i=>`<button class="${i===cal.cur?"on":""}" data-i="${i}">${N(i)}${cal.boxes[i]?"":" ?"}</button>`).join("")
   +" <small>번호를 눌러 그 칸만 다시 그릴 수 있음</small>";
   for(const b of $("calbtns").querySelectorAll("button")) b.onclick=()=>{cal.cur=+b.dataset.i; calButtons(); calDraw();}; }
 function calDraw(){ const c=$("calcv"), r=c.getBoundingClientRect(), k=devicePixelRatio||1; c.width=r.width*k; c.height=r.height*k;
@@ -249,7 +250,7 @@ function calDraw(){ const c=$("calcv"), r=c.getBoundingClientRect(), k=devicePix
   g.lineWidth=2*k; g.strokeStyle="#f97316"; for(const [x1,y1,x2,y2] of cal.hooks) g.strokeRect(x1*W,y1*H,(x2-x1)*W,(y2-y1)*H);
   g.font=`bold ${15*k}px sans-serif`;
   const box=(b,i,cur)=>{ const [x1,y1,x2,y2]=b; g.setLineDash(cur?[]:[6*k,4*k]); g.lineWidth=(cur?3:2)*k; g.strokeStyle=cur?"#2563eb":"#16a34a";
-    g.strokeRect(x1*W,y1*H,(x2-x1)*W,(y2-y1)*H); g.setLineDash([]); g.fillStyle=g.strokeStyle; g.fillText(String(i),x1*W+3*k,y1*H-4*k); };
+    g.strokeRect(x1*W,y1*H,(x2-x1)*W,(y2-y1)*H); g.setLineDash([]); g.fillStyle=g.strokeStyle; g.fillText(String(N(i)),x1*W+3*k,y1*H-4*k); };
   for(const i in cal.boxes) if(+i!==cal.cur || !cal.drag) box(cal.boxes[i],+i,+i===cal.cur);
   if(cal.drag) box(cal.drag,cal.cur,true); }
 function calAt(e){ const r=$("calcv").getBoundingClientRect(); return [Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]; }
@@ -263,7 +264,7 @@ $("calcv").onpointerup=e=>{ if(!calStart) return; calStart=null; const d=cal.dra
 $("calopen").onclick=async()=>{ cal={boxes:{},cur:1,drag:null,hooks:[]};
   if(look) for(const s of look.slots) cal.boxes[s.slot]=s.bounds.slice();
   try{ await calFrame(); }catch(e){ alert("내부 카메라 화면을 받지 못했습니다"); cal=null; return; }
-  $("cal").style.display=""; $("calmsg").textContent="이전 칸(초록 점선)에서 시작합니다. 1번부터 차례로 드래그하세요."; calButtons(); calDraw(); $("cal").scrollIntoView({behavior:"smooth"}); };
+  $("cal").style.display=""; $("calmsg").textContent="이전 칸(초록 점선)에서 시작합니다. 카메라 왼쪽 칸(8번)부터 차례로 드래그하세요."; calButtons(); calDraw(); $("cal").scrollIntoView({behavior:"smooth"}); };
 $("calnew").onclick=async()=>{ try{ await calFrame(); calDraw(); }catch(e){} };
 $("calno").onclick=()=>{ cal=null; $("cal").style.display="none"; };
 $("calsave").onclick=async()=>{

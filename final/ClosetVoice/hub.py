@@ -2,6 +2,7 @@
   /, /ws                  hj 등록 화면 그대로 (사이트에서는 /register)
   GET  /hub/unregistered  확인할 옷 보관함: 옷장 안에 있는 미등록·확인필요 옷. 나가거나 사용자가 답하면 빠진다
   POST /hub/known         {"garment": "U1", "id": DB id} 새 옷이 아니라 이미 등록된 그 옷이다
+  POST /hub/dismiss       {"garment": "U1"} 보관함에서만 뺀다(옷이 아닌 것을 잡았거나 같은 옷이 두 번). 기록과 DB 는 그대로
   POST /hub/registering   {"garment": "U1" 또는 null} 지금부터 등록하는 옷이 보관함의 어느 옷인지
   GET  /hub/registration  방금 등록이 DB 에 정말 저장됐는지 (다시 읽어서 확인한 결과)
   GET  /hub/door          문 열림/닫힘 (PI_DOOR 가 있을 때)
@@ -10,10 +11,11 @@
   POST /hub/live          {"sdp"} → {"sdp"} 실시간 대화(GPT-Live)를 연다. 소리는 브라우저와 OpenAI 가 바로 주고받는다
   GET/POST /hub/demo      시연: 진짜 문 카메라 사진으로 미등록 옷이 드나드는 흉내 (D1, D2 …). FITMATE_DEMO 폴더가 있을 때만
   POST /hub/led           {"slots": [3, 5]} 그 칸의 LED 를 켠다
+  /ws/closet              실제 옷장이 바뀔 때마다 "changed"(웹소켓): 화면이 옷 목록을 바로 다시 받는다
   /ws/led?key=            파이의 pi_led.py 가 붙는 곳 (camweb 과 같은 주소라 파이 쪽은 그대로)
 누구의 옷장인지는 web/gate.js 가 확인해서 적은 X-Closet 을 따른다(없으면 .env 의 IMPORT_USER_ID).
 문 카메라·확인할 옷·LED·시연은 실제 옷장이 있는 IMPORT_USER_ID 의 것이라 다른 옷장에는 보이지 않는다.
-환경변수 VOICE_KEY(필수), PI_DOOR(ws://파이:8091/live?key=...&only=door). 실행은 run.py 가 한다."""
+환경변수 VOICE_KEY(필수), PI_DOOR(ws://파이:8091/live?key=...&only=door&now=1). 실행은 run.py 가 한다."""
 
 import asyncio
 import hashlib
@@ -144,6 +146,10 @@ class DemoMove(BaseModel):
     garment: Annotated[str, Field(pattern=r"^D\d{1,6}$")] | None = None
 
 
+class Dismiss(BaseModel):
+    garment: Garment
+
+
 class Known(BaseModel):
     garment: Garment
     id: UUID
@@ -167,11 +173,19 @@ def lines(path):
     return out
 
 
+def dismiss(out, garment):
+    """보관함에서만 뺀다. 문 카메라 기록(track.jsonl)과 DB 는 건드리지 않는다"""
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "dismissed.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"garment": garment}) + "\n")
+
+
 def strangers(track, out):
     """문 카메라의 기록(live.py 의 doorcam/)에서 옷장 안에 있는 등록 안 된 옷, 새로 들어온 것부터.
-    나간 옷은 더 신경 쓰지 않는다. 등록한 옷은 live.py 가 정정하기 전이라도 claims.jsonl 을 보고 뺀다"""
+    나간 옷은 더 신경 쓰지 않는다. 등록한 옷은 live.py 가 정정하기 전이라도 claims.jsonl 을 보고 빼고,
+    사용자가 목록에서 뺀 옷(dismissed.jsonl)도 뺀다"""
     t = track.Track({}, out, None, 0)
-    claimed = {v["garment"] for v in lines(out / "claims.jsonl")}
+    claimed = {v["garment"] for v in lines(out / "claims.jsonl") + lines(out / "dismissed.jsonl")}
     last = {e["item"]: e for e in t.moves()}
     ids = out.parent / "db_cache/ids.json"  # live.py 가 받은 {옷 이름: DB id}
     ids = json.loads(ids.read_text(encoding="utf-8")) if ids.exists() else {}
@@ -228,7 +242,7 @@ class Demo:
         self.track, self.photos, self.out = track, photos, photos / "doorcam"
         self.names = sorted(p.stem for p in photos.glob("*.jpg"))
         (self.out / "track").mkdir(parents=True, exist_ok=True)
-        for name in ("track.jsonl", "pairs.jsonl", "claims.jsonl"):
+        for name in ("track.jsonl", "pairs.jsonl", "claims.jsonl", "dismissed.jsonl"):
             (self.out / name).unlink(missing_ok=True)
 
     def move(self, action, verdict, slot=None, crop=None):
@@ -387,6 +401,13 @@ def extend(app, key, closetcam, door_url=None, demo=None):
         settle(answer.garment, answer.id)
         return {"ok": True}
 
+    @app.post("/hub/dismiss")
+    def dismissed(target: Dismiss):
+        if target.garment not in {v["garment"] for v in box()}:
+            raise HTTPException(404, "옷장에서 나갔거나 이미 처리한 옷입니다.")
+        dismiss(*place(target.garment))
+        return {"ok": True}
+
     @app.post("/hub/registering")
     def registering(
         target: Target,
@@ -430,6 +451,33 @@ def extend(app, key, closetcam, door_url=None, demo=None):
             "strangers": [v["slot"] for v in strangers(track, out)],
             "moves": recent(track, out),
         }
+
+    @app.websocket("/ws/closet")
+    async def ws_closet(sock: WebSocket):
+        """실제 옷장이 바뀔 때마다 "changed". live.py 는 입출고·칸을 DB 에 쓰면서 events.jsonl 에도 남기므로
+        그 파일이 바뀌면 알린다. 화면은 받는 대로 옷 목록을 다시 받는다. 열쇠는 사이트(vite.config.js)가 쿠키로 확인한다"""
+        if CLOSET.get():  # 앱이 만든 다른 옷장
+            await sock.close(code=4404)
+            return
+        await sock.accept()
+        events = closetcam / "events.jsonl"
+
+        def stamp():
+            return (s.st_mtime_ns, s.st_size) if (s := events.stat() if events.exists() else None) else None
+
+        seen, quiet = stamp(), 0
+        try:
+            await sock.send_text("hello")
+            while True:
+                await asyncio.sleep(0.5)
+                if (now := stamp()) != seen:
+                    seen, quiet = now, 0
+                    await sock.send_text("changed")
+                elif (quiet := quiet + 1) >= 30:  # 15초마다: 화면이 떠난 연결을 알아채 끝낸다
+                    quiet = 0
+                    await sock.send_text("ping")
+        except Exception:  # 화면이 닫혔다
+            pass
 
     @app.post("/hub/transcribe")
     async def hear(request: Request):
@@ -494,8 +542,8 @@ def extend(app, key, closetcam, door_url=None, demo=None):
         if CLOSET.get():
             raise HTTPException(503, "이 옷장에는 LED 가 없습니다.")
         await send({"all_off": True})  # 앞서 고른 옷의 칸은 끈다
-        for slot in lights.slots:
-            await send({"slot": slot, "on": True, "secs": lights.secs, "color": ""})
+        for slot in lights.slots:  # 기록 칸(카메라 왼쪽이 1) → LED 칸(옷장 앞에서 왼쪽이 1, esp_led_2pin)
+            await send({"slot": 9 - slot, "on": True, "secs": lights.secs, "color": ""})
         return {"ok": True}
 
     return registration

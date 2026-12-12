@@ -103,6 +103,17 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
         ], real
         other = {"X-Closet": "00000000-0000-0000-0000-000000000009"}
         assert web.get("/hub/closet", headers=other).status_code == 404
+        try:  # 다른 옷장에는 실제 옷장의 변화를 알리지 않는다
+            with web.websocket_connect("/ws/closet", headers=other) as ws:
+                ws.receive_text()
+            raise AssertionError("다른 옷장이 /ws/closet 에 붙었습니다")
+        except WebSocketDisconnect:
+            pass
+        # 문 카메라가 events.jsonl 에 한 줄 쓰면 화면에 "changed" 가 간다
+        with web.websocket_connect("/ws/closet") as closet:
+            assert closet.receive_text() == "hello"
+            (cam / "events.jsonl").write_text('{"type": "칸"}\n', encoding="utf-8")
+            assert closet.receive_text() == "changed"
 
         # 등록: DB 에서 다시 읽어 확인돼야 saved
         photo = b"png"
@@ -181,6 +192,12 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
         assert got[0] == ("D2", "확인필요", None, [shirt], True), got
         assert got[1:] == [("D1", "미등록", 6, [], True), ("U6", "미등록", None, [], False)], got
         assert web.get("/hub/unregistered/D1/photo").content == b"red"
+        # 목록에서 빼기: 보관함에서만 빠지고, 다시 빼거나 없는 번호는 받지 않는다
+        assert demo(photo="top_레드").json() == {"garment": "D3"}
+        assert web.post("/hub/dismiss", json={"garment": "D3"}).json() == {"ok": True}
+        assert "D3" not in [v[0] for v in box()]
+        assert web.post("/hub/dismiss", json={"garment": "D3"}).status_code == 404
+        assert web.post("/hub/dismiss", json={"garment": "../x"}).status_code == 422
         assert demo(garment="D1").status_code == 200 and [v[0] for v in box()] == ["D2", "U6"]
         assert web.post("/hub/known", json={"garment": "D2", "id": shirt}).json() == {"ok": True}
         assert [v[0] for v in box()] == ["U6"]
@@ -209,7 +226,7 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
             t.start()
             assert web.post("/hub/led", json={"slots": [3, 5]}).json() == {"ok": True}
             t.join()
-            assert seen == ["off", 3, 5], seen
+            assert seen == ["off", 6, 4], seen  # 기록 칸 3·5 = 옷장 앞에서 6·4번째 LED
     # 앱이 만든 다른 옷장: 실제 옷장의 문 카메라·시연·LED 는 안 보이고 건드리지 못하며, 등록은 그 사용자로 저장된다
     me, claims = "11111111-1111-1111-1111-111111111111", (out / "claims.jsonl").read_bytes()
     with TestClient(app, headers={"X-Closet": me}) as other:
@@ -219,6 +236,7 @@ with tempfile.TemporaryDirectory() as d, serve(fake_door, "127.0.0.1", 0) as pi_
         assert other.get("/hub/unregistered/U6/photo").status_code == 404
         for path, body in {
             "/hub/known": {"garment": "U6", "id": shirt},
+            "/hub/dismiss": {"garment": "U6"},
             "/hub/demo": {"photo": "top_레드"},
             "/hub/led": {"slots": [3]},
         }.items():
