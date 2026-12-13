@@ -20,7 +20,7 @@ import numpy as np
 
 ROOT = live.ROOT
 RECS, SYNTH, ATR = ROOT / "doorcam_web", collect.ROOT / "synth", ROOT / "yolo/raw/data"
-# ponytail: set without a rail recording yet; check on the first one
+# limit: set without a rail recording yet; check on the first one
 MAX_FILL = 1.0     # s: a garment lost longer than this inside a track is not filled in
 MIN_BOXES = 3      # boxes a track needs (one of them >= live.STRONG) to count as a held garment
 STEP = 3           # every STEP-th seen frame of a track is kept

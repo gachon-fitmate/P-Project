@@ -143,7 +143,7 @@ class Track:
 
     def recheck(self, keys, since):
         """garments just registered (keys of self.registered) against the unregistered / unsure ones that passed the door since
-        `since` (12-09: a garment carried in while the tablet page was still registering it became U). How each first looked
+        `since` (e.g. a garment carried in while the tablet page was still registering it became U). How each first looked
         at the door is compared with the new photos only (decide pads the rest with unrelated garments, as for a small closet).
         Sure: resolve(item, key, by="db"), the most alike one per key; one per key so a garment never becomes two. Between:
         the key joins its candidates. A U the user settled is left alone.

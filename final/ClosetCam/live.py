@@ -51,11 +51,11 @@ def best(k, n=5):
 
 
 class Still:
-    """garment boxes that do not move: a TV or a picture the 26 takes for a garment (12-09: the dark TV left of the door,
+    """garment boxes that do not move: a TV or a picture the 26 takes for a garment (e.g. the dark TV left of the door,
     0.84-0.96, ~2000 frames in 15 min; a garment carried past it could be joined to its track). A box seen again where it
     first was (IoU >= same with that first box, not the last one: a slow garment drifts off it) for `after` s is furniture
     from then on, until it has not been seen for `forget` s. Seen without a break over `gap` s, or the time starts again: a
-    garment taken out and put back past the same place 4 s later is not furniture (12-08 22:16). A garment held still that
+    garment taken out and put back past the same place 4 s later is not furniture. A garment held still that
     long drops out too and comes back the moment it moves. __call__(t, boxes [(conf, box)]) -> [True for each box that is still]"""
 
     def __init__(self, after=3., forget=20., same=.8, gap=1.5):
@@ -86,12 +86,12 @@ class Events:
     def pace(self):
         """-> (GAP, MIN_SEEN) for the frames as they come: tuned at SEE_EVERY (10 a second), on a PC that looks at ~2.5 a
         second 5 frames is 2 s in view and 0.7 s is under two frames, so a garment taken out in a second was never a move
-        (12-08 laptop: 0 of the session's moves; held to time, as at 10 a second: 6)"""
+        (on the laptop: 0 of the session's moves; held to time, as at 10 a second: 6)"""
         return max(GAP, 3 * self.dt), max(2, min(MIN_SEEN, round(MIN_SEEN * SEE_EVERY / self.dt)))
 
     def reach(self):
         """how far a garment may be from its last box and still be that one: .3 of the frame at 10 a second (it moves
-        ~.03 a frame); at ~0.4 s a frame a hand carrying it in goes ~.3 between looks (12-08: .28 -> .59 split one
+        ~.03 a frame); at ~0.4 s a frame a hand carrying it in goes ~.3 between looks (.28 -> .59 split one
         put-in into two short tracks, neither far enough to be a move)"""
         return min(.6, .3 * max(1, self.dt / .2))
 
@@ -343,7 +343,7 @@ def shape(h, w, size, stride=32):
 @lru_cache(None)
 def fast(f, hw):
     """f (a .pt) -> (its OpenVINO copy for input hw, device), made the first time it is asked for (~5 s), or None: the .pt
-    then (FITMATE_OV=0, no openvino, or it failed). 12-08, i5-10210U, 720p: held 163 ms (torch) -> 50 ms on the CPU's own
+    then (FITMATE_OV=0, no openvino, or it failed). i5-10210U, 720p: held 163 ms (torch) -> 50 ms on the CPU's own
     Intel GPU (143 on its CPU), pose 100 -> 37, the same boxes. FITMATE_OV=cpu: not the GPU. The GPU compiles each one the
     first time (~40 s), then reads it from models/openvino/cache (~4 s)"""
     want = os.environ.get("FITMATE_OV", "")
@@ -367,7 +367,7 @@ def fast(f, hw):
                 init(self, *a, **k)
                 self.set_property({"CACHE_DIR": str(OV / "cache")})
             openvino.Core.__init__, openvino.Core.cached = cached, True
-        c = openvino.Core()  # OpenVINO also lists an AMD card as "GPU", and crashes the process on it (12-11, RX 500 series)
+        c = openvino.Core()  # OpenVINO also lists an AMD card as "GPU", and crashes the process on it (RX 500 series)
         intel = any(d.startswith("GPU") and "Intel" in c.get_property(d, "FULL_DEVICE_NAME") for d in c.available_devices)
         dev = "xpu" if want != "cpu" and intel else "cpu"  # ultralytics: xpu = Intel GPU
         y = YOLO(str(m), task=yolo(f).task)

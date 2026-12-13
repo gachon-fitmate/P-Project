@@ -5,11 +5,9 @@
 **/*.key
 .aws/
 
-# Git, editor and agent metadata
+# Git and editor metadata
 .git/
 .github/
-.agents/
-.codex/
 .idea/
 .vscode/
 

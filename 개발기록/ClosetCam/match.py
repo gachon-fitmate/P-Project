@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 W = Path(__file__).resolve().parent / "match"
-MARGIN = 0.075   # |p - 0.5| below this -> unsure; 1.5 % of the public test. ponytail: refit on real door events
+MARGIN = 0.075   # |p - 0.5| below this -> unsure; 1.5 % of the public test; to refit on real door events
 PAD = 50         # the closet is filled up to this with unrelated garments: in a closet of 5 the classifier has too little to compare with
 MODELS = ("siglip", "dino")
 WEIGHT = (1, 1, .3)  # siglip, dino, colour: how the best garment is picked

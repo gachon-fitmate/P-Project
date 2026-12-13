@@ -14,7 +14,7 @@ OWL, SAM = "google/owlv2-base-patch16-ensemble", "facebook/sam-vit-base"
 # 0.20 as "garment on a hanger"; a held pair of shorts 0.26 -> 0.41 as "clothes held in a hand"
 LABELS = ["clothes", "jacket", "coat", "shirt", "t-shirt", "hoodie", "pants", "shorts", "skirt", "dress",
           "garment on a hanger", "clothes held in a hand", "folded clothes"]
-MIN_SCORE = 0.05  # ponytail: from ~12 bench frames; the camouflage jacket's whole-garment box scored 0.07
+MIN_SCORE = 0.05  # limit: from ~12 bench frames; the camouflage jacket's whole-garment box scored 0.07
 MIN_AREA = 0.04   # share of the frame: at 0.2 "garment on a hanger" boxes were 0.1% slivers of the hanger hook,
                   # which Qwen then "recognised" as the first garment offered
 NEAR_FRAC = 0.3   # share of a garment's pixels in front of the empty scene to count as "with the user"

@@ -27,8 +27,8 @@ class Pair:
         return (m["end"] - self.before, m["end"] + self.after) if m["action"] == "in" else (m["start"] - self.after, m["start"] + self.before)
 
     def seen(self, action, start, end):
-        """a door move found, not judged yet: hanger events in its window wait for it (judging took ~35 s on the laptop,
-        12-08: a hanger hung 1 s after a 입고 was given up as 옷걸이만 18 s later, before the move came). move() with the same
+        """a door move found, not judged yet: hanger events in its window wait for it (judging took ~35 s on the laptop:
+        a hanger hung 1 s after a 입고 was given up as 옷걸이만 18 s later, before the move came). move() with the same
         action, start and end fills it in; drop() forgets it (not a garment, the same move again, judging failed)"""
         with self.lock:
             self.moves.append({"action": action, "start": start, "end": end, "pending": True})

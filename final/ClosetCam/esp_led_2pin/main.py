@@ -13,7 +13,7 @@ import time
 import machine
 
 # ---- wiring: change only here ------------------------------------------------------------------------------------------
-# Slot 1 = the leftmost LED seen from the front of the closet. Matched from a video of the real rail (12-12: slots 1->8 on,
+# Slot 1 = the leftmost LED seen from the front of the closet. Matched from a video of the real rail (slots 1->8 on,
 # 8->1 off, with the old order 23 25 26 27 32 33 13 14), then seen on the real wiring: 1->8 light left to right. ON = 1.
 PINS = (
     13,  # slot 1

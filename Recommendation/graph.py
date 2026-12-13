@@ -326,7 +326,7 @@ def recommend(user, payload, on_progress=None):
                 )
             except Exception as exc:
                 # 외부 라이브러리 예외를 재요청·알림 속성을 가진 추천 오류로 바꾸고
-                # 최종 실패한 노드와 Langfuse trace ID를 남긴다(6단계 실패 보고에 사용).
+                # 최종 실패한 노드와 Langfuse trace ID를 남긴다(실패 보고에 사용).
                 error = classify(exc)
                 node = failure.get("node")
                 if isinstance(error, RecommendationError):

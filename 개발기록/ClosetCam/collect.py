@@ -14,7 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent / "collect"
 PENDING, APPROVED = ROOT / "pending", ROOT / "approved"
 NAMES = ("held", "arm", "hanger")
-# ponytail: set on one fixed 45 s video and the same video shaken by hand-like jitter; check on more cameras
+# limit: set on one fixed 45 s video and the same video shaken by hand-like jitter; check on more cameras
 STILL = 1.5        # px (960 wide): the background's median move between frames, at most, over a move
 EDGE = .5          # s of frames kept before and after a move
 PER_MOVE = 8       # frames kept per move

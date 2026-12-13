@@ -37,7 +37,7 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
-# 12-10 비교(옷장 문장 28개): gpt-transcribe 24개, gpt-4o-transcribe 23개, whisper-1 19개. 이것만 잡음에 말을 지어내지 않았다
+# 비교(옷장 문장 28개): gpt-transcribe 24개, gpt-4o-transcribe 23개, whisper-1 19개. 이것만 잡음에 말을 지어내지 않았다
 STT_MODEL = "gpt-transcribe"
 # 자주 나오는 말을 알려 주면 '핏메이트'와 옷 이름을 제대로 적는다 (없으면 28개 중 19개)
 STT_HINT = (
@@ -305,7 +305,7 @@ class Registration:
         return self.state != "unchecked"
 
 
-# 12-11 에 팀 DB 의 clothes 표에서 빠진 칸. vision_model1 은 아직 여기에도 적으려 해서 등록이 통째로 실패한다
+# 팀 DB 의 clothes 표에서 빠진 칸. vision_model1 은 아직 여기에도 적으려 해서 등록이 통째로 실패한다
 GONE = ("source_path", "analysis_model", "analyzed_at")
 
 
