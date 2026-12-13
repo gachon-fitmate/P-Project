@@ -52,7 +52,7 @@ def test_pair():
     d, g, _ = run([("in", 0, 2, "A"), ("out", 100, 103, "B")],
                   [(20, 6, "on", "with_clothes"), (60, 1, "out", "no_hanger", "empty_hanger"), (90, 7, "off", "empty_hanger")], 300)
     assert d == [("A", 6), ("B", 7)] and g == []
-    # 12-08: a 입고 judged 33 s after it ended, its hanger hung 1 s after: seen() at once keeps the hanger waiting for it
+    # seen once: a 입고 judged 33 s after it ended, its hanger hung 1 s after: seen() at once keeps the hanger waiting for it
     p = Pair()
     p.seen("in", 10, 12.8)
     p.hanger(13.9, 8, "in", "with_clothes")

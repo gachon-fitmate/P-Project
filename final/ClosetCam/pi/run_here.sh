@@ -2,7 +2,7 @@
 # run_all.sh stream, with the cameras picked by name rather than by number (the numbers swap with plug order):
 #   door camera   = "USB Camera 1080P" (IMX662)  -> pi_stream.py (live.py --url on a PC judges)
 #   inside camera = "USB HD Camera" (720p)       -> incam_events.py with incam/hanger_pi_here.json (its index)
-# Each program is started again 5 s after it ends, its camera looked up again: 12-09 17:07 both cameras were unplugged and
+# Each program is started again 5 s after it ends, its camera looked up again: once both cameras were unplugged and
 # came back as other numbers; incam_events.py had stopped ("카메라 영상을 읽지 못했습니다") and pi_stream.py kept the old number.
 # No door camera: pi_stream.py runs without one (--cam none), so the phone light (ClosetLight) still follows the door, until
 # the camera is plugged in. boot.sh starts this when the Pi is switched on.

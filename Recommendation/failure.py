@@ -1,7 +1,7 @@
 """최종 실패를 한곳에서 기록하고 알림 대상이면 알림 처리기로 넘긴다.
 
 DataBase/ui.py의 최상위 예외 처리에서 report_failure()를 호출한다.
-메일 발송(7단계)은 set_alert_handler()로 처리기를 등록해 연결한다.
+메일 발송은 set_alert_handler()로 처리기를 등록해 연결한다.
 """
 
 import logging

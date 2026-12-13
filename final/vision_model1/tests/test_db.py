@@ -30,7 +30,7 @@ class FakeClient:
             execute=lambda: self.log.append(("insert", name, row))))
 
 
-# 팀 DB clothes 표의 칸 (main 의 DataBase/Scripts/schema.sql, 12-11 기준).
+# 팀 DB clothes 표의 칸 (main 의 DataBase/Scripts/schema.sql 기준).
 # 표에 없는 칸을 하나라도 넣으면 Supabase 가 한 줄 전체를 거절한다.
 COLUMNS = {"id", "user_id", "name", "category", "image_bucket", "image_path", "image_sha256",
            "image_mime_type", "image_width", "image_height", "color", "pattern", "is_available",

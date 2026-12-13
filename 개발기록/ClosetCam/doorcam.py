@@ -24,14 +24,14 @@ LOG = Path(__file__).resolve().parent / "doorcam"
 BG = LOG / "background.png"
 STOP = LOG / "stop"  # created by --stop; the camera loop exits cleanly when it sees it
 OPENNI2_DIR = os.environ.get("OPENNI2_DIR", str(Path.home() / "Downloads/Orbbec/OpenNI2/sdk/libs"))
-# ponytail: guessed for an Astra (depth range ~0.6-8 m); calibrate on the mounted camera
+# limit: guessed for an Astra (depth range ~0.6-8 m); calibrate on the mounted camera
 DARK = 35                   # door shut: it blocks the light; mean grey of the colour frame (a hand over the lens: ~10)
 CLOSER_MM = 150             # this much in front of the empty scene = someone (Astra noise is a few cm at 2 m)
 PERSON_FRAC = 0.05          # share of the frame they must fill
 SHUT_FRAMES = 5             # a hand passing over the lens is not a closed door
 STEP = 3                    # record every 3rd frame: 10 fps is enough for the backend and a third of the disk
 IDLE_S = 10                 # dark this long (door shut): colour stream off too, only a quick look every POLL_S
-POLL_S = 1.0                # ponytail: up to ~1 s late when the door opens; shorten if the first moment matters
+POLL_S = 1.0                # limit: up to ~1 s late when the door opens; shorten if the first moment matters
 WAKE_FRAMES = 5             # frames read after a restart before judging brightness (auto exposure)
 JPEG_QUALITY = 80           # recorded colour frames (OpenCV default 95 gave ~135 KB per 640x480 frame)
 KEEP_DAYS = 3               # raw recorded frames are deleted after this (the judged shots stay)
@@ -45,7 +45,7 @@ def door_open(depth, bgr):
 
 
 def closer(depth, bg):
-    """someone's pixels; ponytail: closer than the Astra's ~0.6 m minimum reads 0 and is missed"""
+    """someone's pixels; limit: closer than the Astra's ~0.6 m minimum reads 0 and is missed"""
     return (depth > 0) & (bg > 0) & (bg.astype(np.int32) - depth > CLOSER_MM)
 
 
@@ -158,7 +158,7 @@ def judge(d, cid, ask=None, store=None, find=None):
     from PIL import Image
     ask, store, find = ask or web.x.ask_qwen, store or web.UPLOADS, find or detect.find
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-    mine = list(web.closet(cid, store).items())[-web.MAX_PICK:]  # ponytail: newest MAX_PICK garments only; filter by category when closets grow
+    mine = list(web.closet(cid, store).items())[-web.MAX_PICK:]  # limit: newest MAX_PICK garments only; filter by category when closets grow
     if not meta["person"] or not mine:
         return meta
     fronts = {k: Image.open(store / k / "front_cut.png").convert("RGB") for k, _ in mine}
@@ -214,7 +214,7 @@ def astra():
     openni2.initialize(OPENNI2_DIR)
     dev = openni2.Device.open_any()  # "no devices found" with the USB device listed: replug it into a rear port
     depth, color = dev.create_depth_stream(), dev.create_color_stream()
-    depth.start(), depth.stop()  # ponytail: meant to switch off a laser left on by a killed run; unverified on this unit
+    depth.start(), depth.stop()  # limit: meant to switch off a laser left on by a killed run; unverified on this unit
     color.start()
     on, dark, idle = False, 0, False
     to_bgr = lambda c: cv2.cvtColor(np.frombuffer(c.get_buffer_as_uint8(), np.uint8).reshape(c.height, c.width, 3), cv2.COLOR_RGB2BGR)

@@ -28,7 +28,7 @@ EMPTY, LOADED = "empty_hanger", "with_clothes"  # incam/hanger_runtime.py's stat
 CHECK, SURE = 1., 3  # s between looks at the hangers in place; looks in a row a new state must hold
 SNAP = 7.  # s after the door shuts: settled in the dark, and the ceiling light is still on (pi_stream.py LIGHT_OFF 8 s)
 LOOK_ON = 5.  # s the hanger models go on looking after the door shuts: a hanger hung as the door closed is still caught
-# every frame as fast as the detector went (256 ms, ~1.6 cores) took ~160 % CPU of the Pi 5 with the door open (12-05).
+# every frame as fast as the detector went (256 ms, ~1.6 cores) took ~160 % CPU of the Pi 5 with the door open.
 # A hanger must stay 2 s (arrival_seconds) and hold its state 3 looks (state_confirm_frames): 2 a second settles it in ~2 s
 FPS = 2.
 FRESH = 10.  # s: the detector runs at least this often even when nothing seems to move

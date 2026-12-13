@@ -121,7 +121,7 @@ def api_collect_judge(key: str = Form(""), id: str = Form(...), verdict: str = F
 def api_events(key: str = "", since: str = "", limit: int = 500):
     """the camera's calls (live.EVENTS), oldest first: only those after since (a "time" from an earlier answer), the newest limit"""
     check(key)
-    lines = live.EVENTS.read_text(encoding="utf-8").splitlines() if live.EVENTS.exists() else []  # ponytail: whole file, fine to ~100k calls
+    lines = live.EVENTS.read_text(encoding="utf-8").splitlines() if live.EVENTS.exists() else []  # limit: whole file, fine to ~100k calls
     ev = [e for e in map(json.loads, filter(str.strip, lines)) if e["time"] > since]
     return {"events": ev[-max(1, min(limit, 5000)):]}
 
@@ -137,7 +137,7 @@ def api_detections(key: str = "", session: str = "", since: str = "", limit: int
     if not have:
         return {"session": None, "detections": []}
     session = session or have[-1]
-    lines = (OUT / session / "dets.jsonl").read_text(encoding="utf-8").splitlines()  # ponytail: whole file, ~10 lines a second
+    lines = (OUT / session / "dets.jsonl").read_text(encoding="utf-8").splitlines()  # limit: whole file, ~10 lines a second
     d = [x for x in map(json.loads, filter(str.strip, lines)) if x["time"] > since]
     return {"session": session, "detections": d[-max(1, min(limit, 5000)):]}
 

@@ -19,7 +19,7 @@ from app_tracing import OpenAI
 from DataBase.Scripts.clients import get_supabase_client
 from Recommendation.weather import get_weather
 
-MODEL = "gpt-5.6"  # 12-10 비교: gpt-4.1-mini 와 빠르기는 비슷하고(약 2초) 없는 옷을 지어내지 않았다. 바꾸려면 FITMATE_ASSISTANT_MODEL
+MODEL = "gpt-5.6"  # 비교: gpt-4.1-mini 와 빠르기는 비슷하고(약 2초) 없는 옷을 지어내지 않았다. 바꾸려면 FITMATE_ASSISTANT_MODEL
 KST = timezone(timedelta(hours=9))
 HUB = "http://127.0.0.1:8502"  # 같은 PC 의 hub.py (run.py 가 켠다)
 CATEGORIES = {"top": "상의", "bottom": "하의", "outer": "외투"}

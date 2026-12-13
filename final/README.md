@@ -188,7 +188,7 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 
 등록 서버를 처음 켤 때 공개 글자 모델(`mobileclip_blt.ts`, 약 600 MB)을 한 번 더 받습니다. 추천·비서·받아쓰기·실시간 대화·옷 속성은 OpenAI를 씁니다(요금 발생).
 
-모델을 바꿀 때는 같은 이름으로 덮어쓰고 `run.ps1`을 다시 켭니다. 내부 카메라 모델은 `pi_install.ps1`도 다시 실행합니다. 학습 코드와 기록은 이 브랜치의 [`ClosetCam/`](../ClosetCam/README.md), `jy_incam`, `hj_vision_model1` 브랜치에 있습니다.
+모델을 바꿀 때는 같은 이름으로 덮어쓰고 `run.ps1`을 다시 켭니다. 내부 카메라 모델은 `pi_install.ps1`도 다시 실행합니다. 학습 코드와 기록은 이 브랜치의 [`개발기록/ClosetCam/`](../개발기록/ClosetCam/README.md), `jy_incam`, `hj_vision_model1` 브랜치에 있습니다.
 
 ## 9. 잘 안 될 때
 
@@ -221,9 +221,9 @@ powershell -ExecutionPolicy Bypass -File build_app.ps1 -Server <서버 PC 주소
 - **실제 옷장 시연 (2026-12-12~13)**: 라즈베리파이, 두 카메라, 칸 LED, 태블릿을 모두 붙여 입고·출고 판정, 칸 기록, 태블릿 실시간 반영, LED 켜기 확인.
 - 아직 시험하지 않은 것: NVIDIA 그래픽카드로 하는 문 판정.
 
-함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [문 카메라 설명](../ClosetCam/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
+함께 돌려 확인한 조합을 그대로 담은 것이라, 각 브랜치에 그 뒤로 올라온 변경은 들어 있지 않습니다. 자세한 동작은 [`ClosetVoice/README.md`](ClosetVoice/README.md), [문 카메라 설명](../개발기록/ClosetCam/README.md), [`vision_model1/README.md`](vision_model1/README.md)에 있습니다.
 
-문 카메라 모델에는 비상업 조건의 공개 데이터로 만든 것이 섞여 있습니다. 상업적으로 쓰기 전에 [`ClosetCam/README.md`의 사용 조건](../ClosetCam/README.md#사용-조건)을 확인하세요.
+문 카메라 모델에는 비상업 조건의 공개 데이터로 만든 것이 섞여 있습니다. 상업적으로 쓰기 전에 [`개발기록/ClosetCam/README.md`의 사용 조건](../개발기록/ClosetCam/README.md#사용-조건)을 확인하세요.
 
 ## 참고: 로컬 모델 시험 사이트
 

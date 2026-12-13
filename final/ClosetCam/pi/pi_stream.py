@@ -5,7 +5,7 @@ live.py judges as with its own camera (models from match/, events.jsonl, the tea
 stream again when Wi-Fi drops. The key (pi_stream_key.txt next to this file, made on the first run) keeps the camera
 off-limits to the rest of the network. Several PCs may watch at once; the camera is read once.
 --door: the reed switch on the closet door (GPIO, other wire to GND), as pi_cam.py: pictures go out only while it is open.
-With the door open the pictures always go out (12-08: no standby, it was slow to wake). --still N brings it back:
+With the door open the pictures always go out (no standby: it was slow to wake). --still N brings it back:
 a door left open (forgotten, or the switch come loose) goes quiet once nothing has moved in view for N s,
 and wakes at the next movement; the log says every 10 min how long it has been open. While quiet, one black frame a
 second goes out: viewers keep their connection, and live.py sees the garment gone and closes its last move.
@@ -50,7 +50,7 @@ PAGES = ("/stream", "/incam", "/incam/snap", "/incam/now", "/incam/look")
 LONG = 960  # long side sent, as pi_cam.py: >= every size the judge looks at
 BLACK = cv2.imencode(".jpg", np.zeros((540, LONG, 3), np.uint8))[1].tobytes()  # sent once a second while quiet
 OPEN_SAY = 600  # s: "the door has been open N min" this often
-LOST = 5.  # s without a frame: the camera is gone (17:07 12-09 both were unplugged and came back as other numbers)
+LOST = 5.  # s without a frame: the camera is gone (once both were unplugged and came back as other numbers)
 WS_FPS = 15  # door frames a second to a watching person (live.py takes the full /stream): half the Wi-Fi
 LIGHT_OFF = 8.  # s the ceiling light stays on after the door shuts (the inside photo is taken at 7 s)
 
@@ -74,7 +74,7 @@ class Gate:
     def __call__(self, t, small):
         """-> "send" or "still" (the door open; small: this frame as small grey). While still, every frame is held against
         the picture it went still on, not the one half a second before: a slow hand adds up and wakes it at once (against
-        a rolling half second it can stay under 25 levels the whole way in: 12-08, ~20 s to wake)"""
+        a rolling half second it can stay under 25 levels the whole way in: ~20 s to wake)"""
         if not self.still:
             return "send"
         if self.ref is not None and t - self.moved >= self.still:
@@ -93,7 +93,7 @@ def small(f):
 
 class NoCamera:
     """--cam none, in place of cv2.VideoCapture: black frames, so the door switch still goes out (ClosetLight) while the door
-    camera is unplugged (12-10: only the phone light was used, no camera on the Pi)"""
+    camera is unplugged (e.g. only the phone light was used, no camera on the Pi)"""
     black = np.zeros((540, 960, 3), np.uint8)
 
     def set(self, *_):

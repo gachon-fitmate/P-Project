@@ -1,4 +1,4 @@
--- Schema for a NEW clothes table, matching the connected Supabase project (checked 2026-12-11).
+-- Schema for a NEW clothes table, matching the connected Supabase project.
 -- Column names, types, NOT NULL and defaults were read from the live PostgREST schema.
 -- Check, unique and foreign-key constraints cannot be read that way; they are kept as designed.
 create table public.clothes (

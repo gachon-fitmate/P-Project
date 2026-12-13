@@ -54,7 +54,7 @@ def test_still():
     assert not any(seen[:20]) and all(seen[22:])
     assert st(10.1, [(.9, (.5, .3, .7, .8))]) == [False]  # a garment elsewhere at the same time
     assert st(40, [(.9, tv)]) == [False]  # gone 30 s: forgotten, starts again
-    st = Still()  # 12-08 22:16: out past x .26 at 43.1 s, back in past x .23 at 47.2 s
+    st = Still()  # from a recording: out past x .26 at 43.1 s, back in past x .23 at 47.2 s
     assert st(43.1, [(.7, (.16, .3, .36, .7))]) == [False] and st(47.2, [(.9, (.13, .3, .33, .7))]) == [False]
 
 

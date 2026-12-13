@@ -6,7 +6,7 @@
 ## 바로 실행 (Windows)
 ```powershell
 git lfs install
-git clone -b orbbec_doorcam https://github.com/kdh111000/P-Project.git
+git clone -b orbbec_doorcam https://github.com/gachon-fitmate/P-Project.git
 cd P-Project\ClosetCam
 .\run.bat
 ```
@@ -21,7 +21,7 @@ cd P-Project\ClosetCam
 2. 파이(Raspberry Pi OS bookworm, 서버와 같은 공유기):
 ```bash
 sudo apt install -y python3-picamera2 python3-opencv python3-websockets
-git clone -b orbbec_doorcam https://github.com/kdh111000/P-Project.git   # LFS 모델은 파이에 필요 없음
+git clone -b orbbec_doorcam https://github.com/gachon-fitmate/P-Project.git   # LFS 모델은 파이에 필요 없음
 cd P-Project/ClosetCam
 rpicam-hello --list-cameras          # IMX662가 보이는지
 python3 pi_cam.py <서버 IP> <key>     # 옷장이 왼쪽이면 --side left, 끝내려면 Ctrl+C

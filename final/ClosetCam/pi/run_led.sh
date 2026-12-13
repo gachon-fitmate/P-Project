@@ -2,7 +2,7 @@
 # pi_led.py (closet LEDs) kept running; boot.sh starts this when the Pi is switched on. By hand, also after a new address:
 #   bash tools/run_led.sh          stops the one running, starts again detached, log in logs/pi_led.out
 # The server PC's address is the one line in ~/fitmate/led_server.txt, the key is camweb_key.txt.
-# The ESP32 is reset before pi_led.py opens it: 12-11, right after the Pi was switched on, it answered no PING until it was.
+# The ESP32 is reset before pi_led.py opens it: right after the Pi was switched on, it once answered no PING until it was.
 set -u
 cd "$HOME/fitmate" || exit 1
 mkdir -p logs
